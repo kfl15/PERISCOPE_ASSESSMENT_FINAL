@@ -1,0 +1,13 @@
+openai
+fastapi
+uvicorn
+numpy
+pypdf
+python-dotenv
+chromadb==1.5.9
+rapidocr_onnxruntime==1.4.4
+
+# Optional only for legacy .xls files:
+# pandas
+# xlrd
+
