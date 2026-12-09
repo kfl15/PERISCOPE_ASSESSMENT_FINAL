@@ -104,7 +104,7 @@ Copy the assessment template. Chat and embeddings may use different
 OpenAI-compatible endpoints:
 
 ```bash
-cp .env.example .env
+cp .env.gateway.example .env
 ```
 
 Change only these values using the information they provide:

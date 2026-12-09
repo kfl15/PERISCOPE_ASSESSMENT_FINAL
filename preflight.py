@@ -52,9 +52,12 @@ def main() -> int:
         settings.vision_model,
     ]
     if any(value.startswith(("local-", "replace-with-")) for value in placeholders):
-        print("\n[WARNING] Copy .env.example to .env and enter the provided model names.")
+        print(
+            "\n[WARNING] Copy .env.ollama.example or .env.gateway.example to .env "
+            "and enter any required provider values."
+        )
         return 2
-    print("\nPreflight passed. Start with: uvicorn app.main:app --host 0.0.0.0 --port 8010")
+    print("\nPreflight passed. Start with: uvicorn app.main:app --host 0.0.0.0 --port 8000")
     return 0
 
 

@@ -14,6 +14,13 @@ The chat model still performs real tool/function calling. The deterministic rout
 
 For the complete explanation and interview walkthrough, read [`ARCHITECTURE_AND_RUNBOOK.md`](ARCHITECTURE_AND_RUNBOOK.md).
 
+## Runtime profiles
+
+- Fully local: `cp .env.ollama.example .env`
+- Original Wi-Fi gateway: `cp .env.gateway.example .env`
+
+Both profiles use the same application code and OpenAI-compatible client.
+
 ## Run locally with Ollama
 
 The checked local-only rehearsal profile uses:
@@ -69,7 +76,7 @@ ollama pull qwen3-embedding:0.6b
 
 1. Put supplied documents in `data/documents/`.
 2. Put supplied `.db`, `.sqlite`, or `.sqlite3` files in `data/databases/`.
-3. Copy `.env.example` to `.env` and change only:
+3. Copy the matching runtime profile to `.env` and change only:
 
 ```env
 AI_BASE_URL=...
@@ -86,11 +93,11 @@ No application code should need editing.
 ## First-time setup today
 
 ```bash
-cd ASSESSMENT_PIPELINE
+cd ASSESMENT_PIPELINE
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.ollama.example .env
 python preflight.py
 ```
 
