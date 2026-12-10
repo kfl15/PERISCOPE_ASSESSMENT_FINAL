@@ -1,6 +1,6 @@
 # Nodi Bank Loan Desk Assistant
 
-Architecture: [visual diagram](docs/assessment_pipeline.svg) · [editable Draw.io source](docs/assessment_pipeline.drawio) · [runbook](ARCHITECTURE_AND_RUNBOOK.md) · [Router V2 design note](DESIGN_NOTE.md) · [benchmark results](benchmark_results.json)
+Architecture: [visual diagram](docs/assessment_pipeline.svg) · [editable Draw.io source](docs/assessment_pipeline.drawio) · [runbook](ARCHITECTURE_AND_RUNBOOK.md) · [one-page design note](DESIGN_NOTE.pdf) ([Markdown](DESIGN_NOTE.md)) · [benchmark results](benchmark_results.json)
 
 One reusable pipeline combining the strongest ideas from the three preparation repos:
 
