@@ -120,6 +120,7 @@ class AssistantService:
             if not self.settings.include_debug_trace:
                 result["tool_trace"] = []
                 result["route"] = None
+                result["routing_trace"] = None
             return result
 
     def direct_search(self, query: str, top_k: int | None = None) -> list[dict[str, Any]]:

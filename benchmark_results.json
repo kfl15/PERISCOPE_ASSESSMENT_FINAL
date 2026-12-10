@@ -1,0 +1,59 @@
+{
+  "measured_on": "2026-12-10",
+  "runtime": {
+    "chat_model": "qwen2.5:1.5b",
+    "embedding_model": "qwen3-embedding:0.6b",
+    "provider": "local Ollama"
+  },
+  "routing_30_cases": {
+    "legacy": {
+      "correct": 20,
+      "accuracy": 0.6667,
+      "macro_f1": 0.6754,
+      "wrong_high_confidence": 3,
+      "resolver_calls": 0,
+      "average_latency_ms": 0.07
+    },
+    "adaptive": {
+      "correct": 30,
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "wrong_high_confidence": 0,
+      "resolver_calls": 3,
+      "resolver_accepts": 2,
+      "average_latency_ms": 198.22
+    }
+  },
+  "threshold_calibration": {
+    "calibration_cases": 20,
+    "heldout_cases": 10,
+    "selected_threshold": 0.8,
+    "heldout_accuracy": 1.0,
+    "heldout_macro_f1": 1.0,
+    "heldout_wrong_high_confidence": 0
+  },
+  "end_to_end_11_cases": {
+    "legacy": {
+      "correct": 4,
+      "accuracy": 0.3636,
+      "average_model_calls": 2.09,
+      "average_tool_calls": 0.82,
+      "fallback_rate": 0.0,
+      "average_latency_ms": 8314.3
+    },
+    "adaptive": {
+      "correct": 9,
+      "accuracy": 0.8182,
+      "average_model_calls": 0.73,
+      "average_tool_calls": 1.0,
+      "fallback_rate": 0.0,
+      "average_latency_ms": 2661.49
+    },
+    "adaptive_failed_cases": ["S5", "S6"]
+  },
+  "notes": [
+    "Routing latency measures routing only; resolver calls dominate adaptive routing latency.",
+    "End-to-end results are one local run and depend on model and hardware behavior.",
+    "The 30-case routing set is an assessment calibration set, not proof of universal accuracy."
+  ]
+}

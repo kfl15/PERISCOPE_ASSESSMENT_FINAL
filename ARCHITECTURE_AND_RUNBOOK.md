@@ -28,7 +28,7 @@ PDF / DOCX / XLSX / TXT / images / other supported files
       + BM25 lexical index for exact terms and IDs
 
                           QUERY
-User -> POST /ask -> deterministic intent/source hint
+User -> POST /ask -> adaptive routing decision + confidence
                          |
               OpenAI-compatible chat model
                          |
@@ -64,8 +64,8 @@ User -> POST /ask -> deterministic intent/source hint
 ## Question answering, step by step
 
 1. `/ask` receives `{"question":"..."}`.
-2. The deterministic router labels the likely path as documents, database, hybrid, or conversation. This is a hint and trace, not the answer.
-3. For factual questions, the first model stage is only a tool router. It must call a tool rather than guess.
+2. Router V2 selects the intent, execution strategy, allowed tools, and confidence. Low-confidence wording receives one validated interpretation before deterministic rerouting.
+3. Clear loan and document questions use direct paths, database questions receive only read-only SQL tools, and genuine multi-source questions use the full tool loop.
 4. `search_documents` embeds the query, calculates cosine similarity and BM25 scores, then fuses both rankings with reciprocal-rank fusion.
 5. Application-ID questions call deterministic read-only loan tools for lookup, EMI, DBR, effective rates, and eligibility; general SQLite questions use schema inspection and validated SQL.
 6. SQL is opened in read-only mode. Mutating statements, multiple statements, excessive rows, and long-running queries are blocked.
@@ -139,7 +139,7 @@ or evaluation.
 
 ## Two-minute architecture explanation
 
-> The system has separate ingestion and query paths. During ingestion, it discovers each document, uses a format-specific loader, preserves source metadata such as page, row, sheet, or line range, and creates chunks. It calls an OpenAI-compatible embedding endpoint and stores vectors, text, and metadata in persistent local Chroma storage. BM25 ranks the same chunks lexically, and reciprocal-rank fusion combines both result lists. At query time, a deterministic router provides a source hint, while the chat model performs actual function calling. It can search document chunks or inspect and query SQLite through a read-only validated tool. The final answer is generated only from returned evidence; the API exposes only the required answer, citations, and status.
+> The system has separate ingestion and query paths. During ingestion, it discovers each document, uses a format-specific loader, preserves source metadata such as page, row, sheet, or line range, and creates chunks. It calls an OpenAI-compatible embedding endpoint and stores vectors, text, and metadata in persistent local Chroma storage. BM25 ranks the same chunks lexically, and reciprocal-rank fusion combines both result lists. At query time, Router V2 returns an explainable execution plan. Clear loan and document requests use direct paths, database requests receive restricted read-only SQL tools, and genuine multi-source requests retain full function calling. The final answer is generated only from returned evidence; the API exposes only the required answer, citations, and status.
 
 ## What to demonstrate
 

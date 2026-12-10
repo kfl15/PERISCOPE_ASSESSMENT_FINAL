@@ -72,6 +72,13 @@ class Settings:
     force_tool_first_turn: bool = _bool("FORCE_TOOL_FIRST_TURN", True)
     include_debug_trace: bool = _bool("INCLUDE_DEBUG_TRACE", True)
 
+    router_mode: str = os.getenv("ROUTER_MODE", "adaptive").strip().lower()
+    router_confidence_threshold: float = float(
+        os.getenv("ROUTER_CONFIDENCE_THRESHOLD", "0.80")
+    )
+    router_fallback_enabled: bool = _bool("ROUTER_FALLBACK_ENABLED", True)
+    router_llm_resolver_enabled: bool = _bool("ROUTER_LLM_RESOLVER_ENABLED", True)
+
 
 def get_settings() -> Settings:
     """Create and return the application's complete configuration."""

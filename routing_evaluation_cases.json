@@ -1,0 +1,36 @@
+[
+  {"id": "C01", "split": "calibration", "question": "Hello", "expected_route": "conversation"},
+  {"id": "C02", "split": "calibration", "question": "Thanks!", "expected_route": "conversation"},
+  {"id": "C03", "split": "calibration", "question": "Good morning", "expected_route": "conversation"},
+  {"id": "C04", "split": "calibration", "question": "ধন্যবাদ", "expected_route": "conversation"},
+  {"id": "C05", "split": "heldout", "question": "Hey", "expected_route": "conversation"},
+  {"id": "C06", "split": "heldout", "question": "হ্যালো", "expected_route": "conversation"},
+
+  {"id": "L01", "split": "calibration", "question": "Is applicant 1007 eligible?", "expected_route": "loan"},
+  {"id": "L02", "split": "calibration", "question": "What is the monthly EMI for application ID 9001?", "expected_route": "loan"},
+  {"id": "L03", "split": "calibration", "question": "আবেদনকারী ১০০৭ যোগ্য কি?", "expected_route": "loan"},
+  {"id": "L04", "split": "heldout", "question": "What is the DBR for application 1025?", "expected_route": "loan"},
+  {"id": "L05", "split": "calibration", "question": "Is aplicant 1007 eligble?", "expected_route": "loan"},
+  {"id": "L06", "split": "heldout", "question": "What rate applies to applicant 1007?", "expected_route": "loan"},
+
+  {"id": "D01", "split": "calibration", "question": "What is the processing fee policy?", "expected_route": "documents"},
+  {"id": "D02", "split": "calibration", "question": "Explain the late payment penalty guideline.", "expected_route": "documents"},
+  {"id": "D03", "split": "calibration", "question": "প্রসেসিং ফি নীতি কী?", "expected_route": "documents"},
+  {"id": "D04", "split": "heldout", "question": "What does the credit policy document say?", "expected_route": "documents"},
+  {"id": "D05", "split": "heldout", "question": "Show the SME loan product sheet.", "expected_route": "documents"},
+  {"id": "D06", "split": "calibration", "question": "What is the procesing fee polcy?", "expected_route": "documents"},
+
+  {"id": "B01", "split": "calibration", "question": "How many applications are in the database?", "expected_route": "database"},
+  {"id": "B02", "split": "calibration", "question": "What is the average monthly income?", "expected_route": "database"},
+  {"id": "B03", "split": "calibration", "question": "List all applications by branch.", "expected_route": "database"},
+  {"id": "B04", "split": "heldout", "question": "Show the maximum requested amount.", "expected_route": "database"},
+  {"id": "B05", "split": "heldout", "question": "মোট কতটি আবেদন আছে?", "expected_route": "database"},
+  {"id": "B06", "split": "calibration", "question": "Find the averge credt score in the database.", "expected_route": "database"},
+
+  {"id": "H01", "split": "calibration", "question": "Compare application 1007 against the policy limit.", "expected_route": "hybrid"},
+  {"id": "H02", "split": "calibration", "question": "Compare the average credit score with the credit policy.", "expected_route": "hybrid"},
+  {"id": "H03", "split": "calibration", "question": "According to the policy, compare application 1025 with the average requested amount.", "expected_route": "hybrid"},
+  {"id": "H04", "split": "heldout", "question": "Compare applicant 1007 eligibility with the application database average.", "expected_route": "hybrid"},
+  {"id": "H05", "split": "heldout", "question": "আবেদনকারী ১০০৭-এর যোগ্যতা প্রসেসিং ফি নীতির সাথে তুলনা করুন।", "expected_route": "hybrid"},
+  {"id": "H06", "split": "calibration", "question": "Compre aplicant 1007 eligbility aganst the polcy limt.", "expected_route": "hybrid"}
+]

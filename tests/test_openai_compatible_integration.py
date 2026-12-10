@@ -54,7 +54,13 @@ class MockAIHandler(BaseHTTPRequestHandler):
 
         if self.path == "/v1/chat/completions":
             has_tool_result = any(message.get("role") == "tool" for message in body.get("messages", []))
-            if not has_tool_result:
+            if not body.get("tools"):
+                message = {
+                    "role": "assistant",
+                    "content": "Leave requires manager approval [policy.txt#document].",
+                }
+                finish_reason = "stop"
+            elif not has_tool_result:
                 message = {
                     "role": "assistant",
                     "content": None,

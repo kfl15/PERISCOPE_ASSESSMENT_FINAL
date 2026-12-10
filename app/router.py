@@ -1,68 +1,617 @@
 from __future__ import annotations
 
+import json
 import re
+import unicodedata
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from app.models import RouteDecision
-from app.source_registry import SourceRegistry
-from app.vector_store import tokenize
+
+if TYPE_CHECKING:
+    from app.source_registry import SourceRegistry
 
 
 _CONVERSATION = re.compile(
-    r"^\s*(hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening|bye)[.! ]*$",
+    r"^\s*(hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening|bye|"
+    r"হাই|হ্যালো|ধন্যবাদ|বিদায়)[.!? ]*$",
     re.IGNORECASE,
 )
-_DATABASE_TERMS = {
+_BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+_APPLICATION_ID_PATTERNS = (
+    re.compile(
+        r"\b(?:application|applicant|app)\s*(?:id|number|no\.?|#)?\s*[:=-]?\s*(\d{1,10})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:আবেদন|আবেদনকারী)(?:র)?\s*"
+        r"(?:আইডি|নম্বর|নং|#)?\s*[:=-]?\s*(\d{1,10})"
+    ),
+)
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?%?")
+_NAMED_ENTITY = re.compile(r"\b(?:[A-Z]{2,}|[A-Z][a-z]{2,})\b")
+_ENTITY_STOPWORDS = {
+    "what", "which", "where", "when", "how", "show", "compare", "tell", "please",
+}
+_PRODUCT_TERMS = (
+    "personal loan",
+    "sme loan",
+    "personal",
+    "sme",
+    "ব্যক্তিগত ঋণ",
+    "এসএমই ঋণ",
+)
+_MULTI_SOURCE_CONNECTORS = {
+    "compare", "against", "according to", "versus", "vs", "তুলনা", "অনুযায়ী",
+}
+_HARD_LOAN_SIGNALS = {
+    "eligible", "eligibility", "emi", "monthly emi", "dbr", "decision",
+    "interest rate", "rate", "যোগ্য", "কিস্তি", "সিদ্ধান্ত", "সুদের হার",
+}
+
+# These maps intentionally stay small so an assessor can understand and tune them.
+ROUTE_SIGNALS: dict[str, dict[str, float]] = {
+    "documents": {
+        "processing fee": 2,
+        "late payment": 2,
+        "credit policy": 2,
+        "product sheet": 2,
+        "personal loan": 2,
+        "sme growth loan": 2,
+        "settling": 2,
+        "authority": 2,
+        "cryptocurrency": 2,
+        "policy": 1,
+        "guideline": 1,
+        "circular": 1,
+        "penalty": 1,
+        "নীতি": 1,
+        "নির্দেশিকা": 1,
+        "কাগজপত্র": 1,
+        "প্রসেসিং ফি": 2,
+        "জরিমানা": 1,
+        "ব্যক্তিগত ঋণ": 2,
+        "মাসিক আয়": 2,
+        "সর্বনিম্ন মাসিক আয়": 2,
+    },
+    "database": {
+        "how many": 2,
+        "list all": 2,
+        "group by": 2,
+        "maximum requested amount": 2,
+        "count": 1,
+        "total": 1,
+        "average": 1,
+        "sum": 1,
+        "maximum": 1,
+        "minimum": 1,
+        "record": 1,
+        "database": 1,
+        "compare": 1,
+        "মোট কতটি": 2,
+        "কতটি": 2,
+        "গড়": 1,
+        "মোট": 1,
+    },
+    "loan": {
+        "monthly emi": 2,
+        "credit score": 2,
+        "requested amount": 2,
+        "interest rate": 2,
+        "eligible": 1,
+        "emi": 1,
+        "dbr": 1,
+        "applicant": 1,
+        "application": 1,
+        "loan": 1,
+        "আবেদন": 1,
+        "আবেদনকারী": 1,
+        "যোগ্য": 1,
+        "কিস্তি": 1,
+        "ঋণ": 1,
+    },
+}
+
+_LEGACY_DATABASE_TERMS = {
     "count", "total", "average", "sum", "maximum", "minimum", "record", "row", "table",
     "database", "latest", "earliest", "list", "how many", "compare", "group", "per",
 }
-_DOCUMENT_TERMS = {
+_LEGACY_DOCUMENT_TERMS = {
     "policy", "document", "pdf", "guideline", "procedure", "rule", "according", "manual",
     "report", "section", "page", "stated", "mentioned", "describe", "explain",
 }
-_APPLICATION_ID = re.compile(r"\b(10\d{2})\b")
-_LOAN_TERMS = {
+_LEGACY_APPLICATION_ID = re.compile(r"\b(10\d{2})\b")
+_LEGACY_LOAN_TERMS = {
     "applicant", "application", "eligible", "eligibility", "emi", "dbr",
     "আবেদন", "আবেদনকারী", "যোগ্য", "কিস্তি",
 }
+_ALL_TOOLS = (
+    "search_documents",
+    "inspect_databases",
+    "query_database",
+    "get_application",
+    "calc_emi",
+    "check_eligibility",
+)
+
+
+def _tokens(text: str) -> tuple[str, ...]:
+    """Tokenize without dropping stopwords, preserving complete Bangla words."""
+    output: list[str] = []
+    current: list[str] = []
+    for character in (text or "").translate(_BANGLA_DIGITS).casefold():
+        category = unicodedata.category(character)
+        if category[0] in {"L", "N", "M"}:
+            current.append(character)
+        elif character in {"-", "'", "’"} and current:
+            current.append(character)
+        elif current:
+            output.append("".join(current).rstrip("-'’"))
+            current = []
+    if current:
+        output.append("".join(current).rstrip("-'’"))
+    return tuple(item for item in output if item)
+
+
+def _contains_tokens(query_tokens: tuple[str, ...], signal: str) -> bool:
+    signal_tokens = _tokens(signal)
+    width = len(signal_tokens)
+    if not width or width > len(query_tokens):
+        return False
+    return any(
+        query_tokens[index:index + width] == signal_tokens
+        for index in range(len(query_tokens) - width + 1)
+    )
+
+
+def extract_application_id(question: str) -> int | None:
+    """Return an explicitly labelled integer application ID, not an arbitrary number."""
+    normalized = (question or "").translate(_BANGLA_DIGITS)
+    for pattern in _APPLICATION_ID_PATTERNS:
+        match = pattern.search(normalized)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 class QueryRouter:
-    """Deterministic intent/source hint; the LLM still makes the final tool choice."""
+    """Create an explainable execution plan before the agent runs a tool."""
+
+    def __init__(
+        self,
+        *,
+        client: Any | None = None,
+        model: str | None = None,
+        mode: str = "adaptive",
+        confidence_threshold: float = 0.80,
+        resolver_enabled: bool = True,
+    ) -> None:
+        self.client = client
+        self.model = model
+        self.mode = mode if mode in {"legacy", "adaptive"} else "adaptive"
+        self.confidence_threshold = max(0.0, min(float(confidence_threshold), 1.0))
+        self.resolver_enabled = resolver_enabled
 
     def plan(self, query: str, registry: SourceRegistry, has_documents: bool) -> RouteDecision:
-        """Give the agent a simple hint about which source type to search first."""
+        """Return either the preserved legacy hint or the adaptive V2 plan."""
+        if self.mode == "legacy":
+            return self._legacy_plan(query, registry, has_documents)
+        return self._adaptive_plan(query, registry, has_documents, allow_resolver=True)
+
+    @staticmethod
+    def _strategy(intent: str) -> tuple[str, str | None, tuple[str, ...]]:
+        if intent == "conversation":
+            return "no_tools", None, ()
+        if intent == "loan":
+            return "direct", "check_eligibility", ("check_eligibility",)
+        if intent == "documents":
+            return "direct", "search_documents", ("search_documents",)
+        if intent == "database":
+            return "restricted_agent", "inspect_databases", (
+                "inspect_databases", "query_database",
+            )
+        return "full_agent", None, _ALL_TOOLS
+
+    def _decision(
+        self,
+        intent: str,
+        reason: str,
+        *,
+        confidence: float,
+        margin: float = 0.0,
+        scores: dict[str, float] | None = None,
+        matched: dict[str, list[str]] | None = None,
+        application_id: int | None = None,
+    ) -> RouteDecision:
+        scores = scores or {"documents": 0.0, "database": 0.0, "loan": 0.0}
+        matched = matched or {"documents": [], "database": [], "loan": []}
+        strategy, primary_tool, allowed_tools = self._strategy(intent)
+        return RouteDecision(
+            intent=intent,
+            reason=reason,
+            confidence=round(max(0.0, min(confidence, 1.0)), 4),
+            winning_margin=round(max(0.0, margin), 4),
+            strategy=strategy,
+            primary_tool=primary_tool,
+            allowed_tools=allowed_tools,
+            document_score=float(scores["documents"]),
+            database_score=float(scores["database"]),
+            loan_score=float(scores["loan"]),
+            matched_signals={name: tuple(values) for name, values in matched.items()},
+            application_id=application_id,
+            fallback_route=("hybrid" if intent not in {"conversation", "hybrid"} else None),
+        )
+
+    def _score(
+        self,
+        query: str,
+        registry: SourceRegistry,
+        has_documents: bool,
+    ) -> tuple[dict[str, float], dict[str, list[str]], int | None]:
+        query_tokens = _tokens(query)
+        scores = {"documents": 0.0, "database": 0.0, "loan": 0.0}
+        matched: dict[str, list[str]] = {"documents": [], "database": [], "loan": []}
+
+        for route, signals in ROUTE_SIGNALS.items():
+            for signal, weight in signals.items():
+                if _contains_tokens(query_tokens, signal):
+                    scores[route] += weight
+                    matched[route].append(f"{signal}:+{weight:g}")
+
+        application_id = extract_application_id(query)
+        if application_id is not None:
+            scores["loan"] += 2
+            matched["loan"].append("explicit_application_id:+2")
+        elif has_documents and scores["loan"]:
+            # Without an application ID, loan terms describe a product or policy
+            # question, so document evidence is safer than the applicant service.
+            scores["documents"] += scores["loan"]
+            matched["documents"].append(
+                f"general_loan_policy:+{scores['loan']:g}"
+            )
+
+        query_set = set(query_tokens)
+        schema_matches: set[str] = set()
+        for database in registry.databases.values():
+            schema_matches.update(query_set & set(_tokens(database.schema_text())))
+        for token in sorted(schema_matches)[:3]:
+            scores["database"] += 1
+            matched["database"].append(f"schema:{token}:+1")
+
+        document_matches: set[str] = set()
+        if has_documents:
+            for document in registry.documents:
+                document_matches.update(query_set & set(_tokens(document.stem)))
+        for token in sorted(document_matches)[:2]:
+            scores["documents"] += 1
+            matched["documents"].append(f"document_name:{token}:+1")
+
+        return scores, matched, application_id
+
+    def _adaptive_plan(
+        self,
+        query: str,
+        registry: SourceRegistry,
+        has_documents: bool,
+        *,
+        allow_resolver: bool,
+    ) -> RouteDecision:
+        query = query.strip()
         if _CONVERSATION.match(query):
-            return RouteDecision("conversation", "Simple conversational message; tools are unnecessary.")
+            return self._decision(
+                "conversation",
+                "A simple conversational message does not require tools.",
+                confidence=0.98,
+            )
+
+        scores, matched, application_id = self._score(query, registry, has_documents)
+        available_routes = {"documents"} if has_documents else set()
+        if registry.databases:
+            available_routes.add("database")
+            if application_id is not None:
+                available_routes.add("loan")
+
+        query_tokens = _tokens(query)
+        has_connector = any(
+            _contains_tokens(query_tokens, item) for item in _MULTI_SOURCE_CONNECTORS
+        )
+        strong_routes = [name for name in available_routes if scores[name] >= 2]
+        if has_connector and len(strong_routes) >= 2:
+            return self._decision(
+                "hybrid",
+                "The question explicitly connects multiple sources with strong matching signals.",
+                confidence=0.90,
+                scores=scores,
+                matched=matched,
+                application_id=application_id,
+            )
+
+        hard_loan = application_id is not None and any(
+            _contains_tokens(query_tokens, signal) for signal in _HARD_LOAN_SIGNALS
+        )
+        if hard_loan and registry.databases:
+            return self._decision(
+                "loan",
+                "An explicit application ID and loan-decision term require deterministic eligibility logic.",
+                confidence=0.98,
+                margin=max(
+                    scores["loan"] - max(scores["documents"], scores["database"]),
+                    0.0,
+                ),
+                scores=scores,
+                matched=matched,
+                application_id=application_id,
+            )
+
+        if not registry.databases and has_documents:
+            return self._decision(
+                "documents",
+                "Only document sources are available.",
+                confidence=0.95,
+                scores=scores,
+                matched=matched,
+                application_id=application_id,
+            )
+        if not has_documents and registry.databases:
+            return self._decision(
+                "database",
+                "Only database sources are available.",
+                confidence=0.95,
+                scores=scores,
+                matched=matched,
+                application_id=application_id,
+            )
+
+        ranked = sorted(
+            ((name, scores[name]) for name in available_routes),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+        if ranked:
+            top_route, top_score = ranked[0]
+            second_score = ranked[1][1] if len(ranked) > 1 else 0.0
+        else:
+            top_route, top_score, second_score = "hybrid", 0.0, 0.0
+        margin = top_score - second_score
+        strength = min(top_score / 4.0, 1.0)
+        separation = min(max(margin, 0.0) / 3.0, 1.0)
+        confidence = 0.6 * strength + 0.4 * separation
+
+        if confidence >= self.confidence_threshold and margin >= 1.0:
+            return self._decision(
+                top_route,
+                f"Weighted signals select {top_route} with a clear winning margin.",
+                confidence=confidence,
+                margin=margin,
+                scores=scores,
+                matched=matched,
+                application_id=application_id,
+            )
+
+        unresolved = self._decision(
+            "hybrid",
+            "Deterministic signals are weak or too close to choose a safe direct route.",
+            confidence=confidence,
+            margin=margin,
+            scores=scores,
+            matched=matched,
+            application_id=application_id,
+        )
+        if not allow_resolver or not self.resolver_enabled or self.client is None or not self.model:
+            return unresolved
+        return self._resolve(query, registry, has_documents, unresolved)
+
+    @staticmethod
+    def _critical_terms(question: str) -> tuple[str, ...]:
+        normalized = question.translate(_BANGLA_DIGITS).casefold()
+        terms = {
+            match.group(0).replace(",", "") for match in _NUMBER.finditer(normalized)
+        }
+        normalized_tokens = _tokens(normalized)
+        for product in _PRODUCT_TERMS:
+            if _contains_tokens(normalized_tokens, product):
+                terms.add(product)
+        for match in _NAMED_ENTITY.finditer(question):
+            entity = match.group(0).casefold()
+            if entity not in _ENTITY_STOPWORDS:
+                terms.add(entity)
+        for match in re.finditer(r"[\"“”']([^\"“”']{2,})[\"“”']", question):
+            terms.add(match.group(1).casefold().strip())
+        return tuple(sorted(terms))
+
+    @staticmethod
+    def _valid_rewrite(original: str, interpreted: str) -> tuple[bool, tuple[str, ...]]:
+        critical = QueryRouter._critical_terms(original)
+        original_numbers = {
+            match.group(0).replace(",", "")
+            for match in _NUMBER.finditer(original.translate(_BANGLA_DIGITS))
+        }
+        interpreted_numbers = {
+            match.group(0).replace(",", "")
+            for match in _NUMBER.finditer(interpreted.translate(_BANGLA_DIGITS))
+        }
+        if original_numbers != interpreted_numbers:
+            return False, critical
+        interpreted_tokens = _tokens(interpreted)
+        for term in critical:
+            if not _NUMBER.fullmatch(term) and not _contains_tokens(interpreted_tokens, term):
+                return False, critical
+        return True, critical
+
+    @staticmethod
+    def _json_object(text: str) -> dict[str, Any]:
+        match = re.search(r"\{[\s\S]*\}", text or "")
+        if not match:
+            raise ValueError("Resolver did not return a JSON object.")
+        value = json.loads(match.group(0))
+        if not isinstance(value, dict):
+            raise ValueError("Resolver output must be a JSON object.")
+        return value
+
+    def _resolve(
+        self,
+        query: str,
+        registry: SourceRegistry,
+        has_documents: bool,
+        unresolved: RouteDecision,
+    ) -> RouteDecision:
+        prompt = {
+            "question": query,
+            "routes": {
+                "loan": "one application ID's EMI, DBR, rate, eligibility, or decision",
+                "documents": "policy, product, fee, guideline, FAQ, penalty, or procedure",
+                "database": "counts, lists, comparisons, rows, or aggregations",
+                "hybrid": "a request that genuinely needs more than one source",
+            },
+            "document_names": [path.name for path in registry.documents],
+            "database_schema": registry.schema_prompt(),
+        }
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                temperature=0,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Interpret one unclear banking question. Correct spelling and add only useful "
+                            "domain wording, but preserve every number, application ID, product name, named "
+                            "entity, and meaningful original term. Return JSON only with keys "
+                            "interpreted_question, predicted_intent, preserved_terms, summary, and confidence. "
+                            "Do not answer the question and do not select tools."
+                        ),
+                    },
+                    {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
+                ],
+            )
+            content = (response.choices[0].message.content or "").strip()
+            data = self._json_object(content)
+            interpreted = str(data.get("interpreted_question") or "").strip()
+            summary = str(data.get("summary") or "").strip()
+            predicted_intent = str(data.get("predicted_intent") or "").strip()
+            raw_confidence = str(data.get("confidence", 0.0)).strip().rstrip("%")
+            try:
+                resolver_confidence = float(raw_confidence)
+            except ValueError:
+                resolver_confidence = 0.0
+            if resolver_confidence > 1.0:
+                resolver_confidence /= 100.0
+            resolver_confidence = max(0.0, min(resolver_confidence, 1.0))
+            if not interpreted or not predicted_intent:
+                raise ValueError("Resolver returned an incomplete interpretation.")
+            valid, critical_terms = self._valid_rewrite(query, interpreted)
+            if not valid:
+                return replace(
+                    unresolved,
+                    reason=(
+                        "The resolver rewrite changed a critical fact, so the original question "
+                        "is authoritative."
+                    ),
+                    resolver_used=True,
+                    resolver_accepted=False,
+                    interpretation_summary=summary or None,
+                    preserved_terms=critical_terms,
+                    resolver_confidence=resolver_confidence,
+                )
+
+            rerouted = self._adaptive_plan(
+                interpreted,
+                registry,
+                has_documents,
+                allow_resolver=False,
+            )
+            return replace(
+                rerouted,
+                reason=f"The validated interpretation was rerouted deterministically. {rerouted.reason}",
+                interpreted_question=interpreted,
+                interpretation_summary=summary or None,
+                preserved_terms=critical_terms,
+                resolver_confidence=resolver_confidence,
+                resolver_used=True,
+                resolver_accepted=True,
+            )
+        except Exception as exc:
+            return replace(
+                unresolved,
+                reason=(
+                    "The resolver failed safely; the original question will use the full agent "
+                    f"({type(exc).__name__})."
+                ),
+                resolver_used=True,
+                resolver_accepted=False,
+            )
+
+    def _legacy_plan(
+        self,
+        query: str,
+        registry: SourceRegistry,
+        has_documents: bool,
+    ) -> RouteDecision:
+        """Preserve the original advisory router for before/after measurement."""
+        if _CONVERSATION.match(query):
+            return self._decision(
+                "conversation",
+                "Simple conversational message; tools are unnecessary.",
+                confidence=0.98,
+            )
 
         lowered = query.lower()
-        if _APPLICATION_ID.search(query) and any(term in lowered for term in _LOAN_TERMS):
-            return RouteDecision(
+        legacy_id = _LEGACY_APPLICATION_ID.search(query)
+        if legacy_id and any(term in lowered for term in _LEGACY_LOAN_TERMS):
+            decision = self._decision(
                 "loan",
                 "An application ID and loan-decision term require deterministic loan tools.",
+                confidence=0.98,
+                application_id=int(legacy_id.group(1)),
             )
-        query_tokens = set(tokenize(query))
-        database_score = sum(1 for term in _DATABASE_TERMS if term in lowered)
-        document_score = sum(1 for term in _DOCUMENT_TERMS if term in lowered)
+            return replace(
+                decision,
+                strategy="full_agent",
+                primary_tool=None,
+                allowed_tools=_ALL_TOOLS,
+            )
 
+        query_tokens = set(_tokens(query))
+        database_score = sum(1 for term in _LEGACY_DATABASE_TERMS if term in lowered)
+        document_score = sum(1 for term in _LEGACY_DOCUMENT_TERMS if term in lowered)
         for database in registry.databases.values():
-            schema_tokens = set(tokenize(database.schema_text()))
-            database_score += 2.0 * len(query_tokens & schema_tokens)
+            database_score += 2.0 * len(
+                query_tokens & set(_tokens(database.schema_text()))
+            )
         for document in registry.documents:
-            document_score += 1.5 * len(query_tokens & set(tokenize(document.stem)))
+            document_score += 1.5 * len(
+                query_tokens & set(_tokens(document.stem))
+            )
 
         if not registry.databases and has_documents:
             intent, reason = "documents", "Only document sources are available."
         elif not has_documents and registry.databases:
             intent, reason = "database", "Only database sources are available."
         elif database_score >= document_score + 2:
-            intent, reason = "database", "Query terms strongly match database schema or aggregation language."
+            intent = "database"
+            reason = "Query terms strongly match database schema or aggregation language."
         elif document_score >= database_score + 2:
-            intent, reason = "documents", "Query terms strongly match document or policy language."
+            intent = "documents"
+            reason = "Query terms strongly match document or policy language."
         else:
-            intent, reason = "hybrid", "The source is ambiguous; let the tool-calling model inspect both."
-        return RouteDecision(
-            intent=intent,
-            reason=reason,
-            document_score=float(document_score),
-            database_score=float(database_score),
+            intent = "hybrid"
+            reason = "The source is ambiguous; let the tool-calling model inspect both."
+
+        decision = self._decision(
+            intent,
+            reason,
+            confidence=0.0,
+            scores={
+                "documents": float(document_score),
+                "database": float(database_score),
+                "loan": 0.0,
+            },
         )
+        if intent != "conversation":
+            decision = replace(
+                decision,
+                strategy="full_agent",
+                primary_tool=None,
+                allowed_tools=_ALL_TOOLS,
+            )
+        return decision

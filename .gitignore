@@ -20,4 +20,5 @@ data/databases/*
 !data/databases/schema.md
 data/chroma/
 evaluation_report.json
+routing_evaluation_report.json
 

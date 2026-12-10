@@ -13,6 +13,7 @@ class FakeService:
             "citations": ["D01_Credit_Policy.pdf#page=2"],
             "evidence": [{"internal": "not public"}],
             "tool_trace": [{"internal": "not public"}],
+            "routing_trace": {"internal": "not public"},
         }
         self.last_ingestion_error = None
 

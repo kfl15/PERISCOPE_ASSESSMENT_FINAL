@@ -45,8 +45,23 @@ class SearchHit:
 class RouteDecision:
     intent: str
     reason: str
+    confidence: float = 0.0
+    winning_margin: float = 0.0
+    strategy: str = "full_agent"
+    primary_tool: str | None = None
+    allowed_tools: tuple[str, ...] = ()
     document_score: float = 0.0
     database_score: float = 0.0
+    loan_score: float = 0.0
+    matched_signals: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    application_id: int | None = None
+    interpreted_question: str | None = None
+    interpretation_summary: str | None = None
+    preserved_terms: tuple[str, ...] = ()
+    resolver_confidence: float | None = None
+    resolver_used: bool = False
+    resolver_accepted: bool = False
+    fallback_route: str | None = None
 
 
 class AskRequest(BaseModel):

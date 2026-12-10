@@ -1,8 +1,6 @@
 # Nodi Bank Loan Desk Assistant
 
-For a complete laptop-to-laptop Codex handoff, start with [`CODEX_HANDOFF_PROMPT.md`](CODEX_HANDOFF_PROMPT.md).
-
-Architecture: [visual diagram](docs/assessment_pipeline.svg) · [editable Draw.io source](docs/assessment_pipeline.drawio) · [runbook](ARCHITECTURE_AND_RUNBOOK.md)
+Architecture: [visual diagram](docs/assessment_pipeline.svg) · [editable Draw.io source](docs/assessment_pipeline.drawio) · [runbook](ARCHITECTURE_AND_RUNBOOK.md) · [Router V2 design note](DESIGN_NOTE.md) · [benchmark results](benchmark_results.json)
 
 One reusable pipeline combining the strongest ideas from the three preparation repos:
 
@@ -10,7 +8,7 @@ One reusable pipeline combining the strongest ideas from the three preparation r
 - **Routing Engine:** source discovery, explainable routing, and SQLite access
 - **Intent Pipeline:** deterministic pre-routing, validation, fallbacks, and traces
 
-The chat model still performs real tool/function calling. The deterministic router is an advisory safety and observability layer, not a replacement for the agent loop.
+Router V2 returns an executable plan. Clear loan and document questions take direct paths, database questions receive only read-only database tools, and genuine multi-source questions retain the full tool-calling loop. Low-confidence wording is interpreted once and then rerouted deterministically.
 
 For the complete explanation and interview walkthrough, read [`ARCHITECTURE_AND_RUNBOOK.md`](ARCHITECTURE_AND_RUNBOOK.md).
 
@@ -20,6 +18,9 @@ For the complete explanation and interview walkthrough, read [`ARCHITECTURE_AND_
 - Original Wi-Fi gateway: `cp .env.gateway.example .env`
 
 Both profiles use the same application code and OpenAI-compatible client.
+
+The default `ROUTER_MODE=adaptive` enables Router V2. Set `ROUTER_MODE=legacy`
+to reproduce the original advisory router for the before/after comparison.
 
 ## Run locally with Ollama
 
@@ -92,9 +93,11 @@ No application code should need editing.
 
 ## First-time setup today
 
+Use Python 3.11 or 3.12; the pinned RapidOCR package does not support Python 3.13+.
+
 ```bash
 cd ASSESMENT_PIPELINE
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.ollama.example .env
@@ -154,11 +157,13 @@ Old binary `.doc` uses `antiword` if available; otherwise convert it to DOCX.
 ```text
 Files -> format loaders -> source-aware chunks -> embeddings -> hybrid index
                                                            |
-Question -> intent/source hint -> chat model tool loop -----+
-                              -> search_documents -> cited excerpts
-                              -> inspect_databases -> schema
-                              -> query_database -> read-only rows
-                              -> grounded answer + exact evidence + citations + trace
+Question -> Router V2 decision + confidence
+             | direct loan -> deterministic eligibility service
+             | direct docs -> retrieval -> grounded synthesis
+             | database    -> restricted read-only SQL agent
+             | uncertain   -> one validated interpretation -> reroute
+             | multi-source/fallback -> full tool-calling agent
+                                      -> grounded answer + citations + internal trace
 ```
 
 Dense similarity is fused with BM25 ranking, so semantic questions and exact IDs/names both work. SQLite connections use read-only mode, reject mutating SQL, limit returned rows, and enforce a query timeout.
@@ -178,13 +183,23 @@ Use `python evaluate.py --llm-judge` to add one secondary batch LLM review
 after deterministic status, citation, and fact scoring. The LLM review is
 reported separately and never overrides the deterministic score.
 
+Compare the original and adaptive routers on the 30 labeled routing cases:
+
+```bash
+python evaluate_router.py
+```
+
+Use `python evaluate_router.py --calibrate` to test thresholds `0.60` through
+`0.90` on 20 calibration cases and verify the selected value on 10 held-out
+cases. `--no-resolver` provides a fast offline deterministic check.
+
 ## What to explain in the walkthrough
 
 1. **Why local Chroma:** it demonstrates a real persistent vector database while remaining embedded in the FastAPI process and requiring no separate server.
 2. **Why hybrid retrieval:** Chroma embeddings handle meaning; BM25 protects exact business terms and identifiers.
 3. **Why the model does not receive direct database access:** it calls a validated, read-only SQL tool.
 4. **Why evidence is kept internally:** the agent validates supporting chunks or database rows, while the public response exposes only the required citations.
-5. **Why deterministic routing plus agent tools:** the router adds a traceable hint, while tool calling handles ambiguous/multi-source questions.
+5. **Why adaptive routing plus agent tools:** clear requests use short deterministic or restricted paths, while genuine multi-source requests retain flexible tool calling.
 6. **How correctness is measured:** known-answer terms, expected citations, absent-answer behavior, and tool traces.
 
 ## 90-minute priority order
