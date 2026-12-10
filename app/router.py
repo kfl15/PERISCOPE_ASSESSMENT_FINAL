@@ -48,6 +48,10 @@ _HARD_LOAN_SIGNALS = {
     "eligible", "eligibility", "emi", "monthly emi", "dbr", "decision",
     "interest rate", "rate", "যোগ্য", "কিস্তি", "সিদ্ধান্ত", "সুদের হার",
 }
+_AGGREGATION_SIGNALS = {
+    "how many", "list all", "group by", "count", "total", "average",
+    "sum", "maximum", "minimum", "কতটি", "গড়", "মোট",
+}
 
 # These maps intentionally stay small so an assessor can understand and tune them.
 ROUTE_SIGNALS: dict[str, dict[str, float]] = {
@@ -58,40 +62,31 @@ ROUTE_SIGNALS: dict[str, dict[str, float]] = {
         "product sheet": 2,
         "personal loan": 2,
         "sme growth loan": 2,
-        "settling": 2,
-        "authority": 2,
-        "cryptocurrency": 2,
         "policy": 1,
         "guideline": 1,
         "circular": 1,
-        "penalty": 1,
         "নীতি": 1,
-        "নির্দেশিকা": 1,
         "কাগজপত্র": 1,
         "প্রসেসিং ফি": 2,
         "জরিমানা": 1,
         "ব্যক্তিগত ঋণ": 2,
+        "ব্যক্তিগত ঋণের": 2,
         "মাসিক আয়": 2,
-        "সর্বনিম্ন মাসিক আয়": 2,
     },
     "database": {
         "how many": 2,
         "list all": 2,
         "group by": 2,
-        "maximum requested amount": 2,
         "count": 1,
         "total": 1,
         "average": 1,
         "sum": 1,
         "maximum": 1,
         "minimum": 1,
-        "record": 1,
         "database": 1,
-        "compare": 1,
-        "মোট কতটি": 2,
         "কতটি": 2,
         "গড়": 1,
-        "মোট": 1,
+        "মোট": 2,
     },
     "loan": {
         "monthly emi": 2,
@@ -136,7 +131,12 @@ _ALL_TOOLS = (
 
 
 def _tokens(text: str) -> tuple[str, ...]:
-    """Tokenize without dropping stopwords, preserving complete Bangla words."""
+    """Convert English or Bangla text into normalized complete-word tokens.
+
+    Main target is to make the user's question and routing signals comparable.
+    It converts Bangla digits, uses lowercase, keeps Bangla character marks,
+    and separates words without dropping stopwords.
+    """
     output: list[str] = []
     current: list[str] = []
     for character in (text or "").translate(_BANGLA_DIGITS).casefold():
@@ -154,6 +154,11 @@ def _tokens(text: str) -> tuple[str, ...]:
 
 
 def _contains_tokens(query_tokens: tuple[str, ...], signal: str) -> bool:
+    """Return True when a complete signal word or phrase is in the query tokens.
+
+    Main target is to match routing signals as consecutive complete tokens,
+    preventing a short signal such as "per" from matching inside "personal".
+    """
     signal_tokens = _tokens(signal)
     width = len(signal_tokens)
     if not width or width > len(query_tokens):
@@ -165,7 +170,10 @@ def _contains_tokens(query_tokens: tuple[str, ...], signal: str) -> bool:
 
 
 def extract_application_id(question: str) -> int | None:
-    """Return an explicitly labelled integer application ID, not an arbitrary number."""
+    """Return an explicitly labelled application ID, not an arbitrary number.
+
+    Main target is to find the application ID in the user's question.
+    """
     normalized = (question or "").translate(_BANGLA_DIGITS)
     for pattern in _APPLICATION_ID_PATTERNS:
         match = pattern.search(normalized)
@@ -190,7 +198,7 @@ class QueryRouter:
         self.model = model
         self.mode = mode if mode in {"legacy", "adaptive"} else "adaptive"
         self.confidence_threshold = max(0.0, min(float(confidence_threshold), 1.0))
-        self.resolver_enabled = resolver_enabled
+        self.resolver_enabled = resolver_enabled # controls whether unclear questions may use the LLM resolver.
 
     def plan(self, query: str, registry: SourceRegistry, has_documents: bool) -> RouteDecision:
         """Return either the preserved legacy hint or the adaptive V2 plan."""
@@ -223,6 +231,12 @@ class QueryRouter:
         matched: dict[str, list[str]] | None = None,
         application_id: int | None = None,
     ) -> RouteDecision:
+        """Build the final routing plan from an already selected intent.
+
+        Main target is to place the intent, reason, confidence, scores, matched
+        signals, application ID, execution strategy, and allowed tools into one
+        RouteDecision object that the agent can follow.
+        """
         scores = scores or {"documents": 0.0, "database": 0.0, "loan": 0.0}
         matched = matched or {"documents": [], "database": [], "loan": []}
         strategy, primary_tool, allowed_tools = self._strategy(intent)
@@ -248,6 +262,12 @@ class QueryRouter:
         registry: SourceRegistry,
         has_documents: bool,
     ) -> tuple[dict[str, float], dict[str, list[str]], int | None]:
+        """Collect routing evidence from the user's question.
+
+        Main target is to calculate document, database, and loan scores from
+        matched signals, application IDs, database schema, and document names.
+        It returns the scores and evidence; it does not select the final intent.
+        """
         query_tokens = _tokens(query)
         scores = {"documents": 0.0, "database": 0.0, "loan": 0.0}
         matched: dict[str, list[str]] = {"documents": [], "database": [], "loan": []}
@@ -277,6 +297,12 @@ class QueryRouter:
         for token in sorted(schema_matches)[:3]:
             scores["database"] += 1
             matched["database"].append(f"schema:{token}:+1")
+        if schema_matches and any(
+            _contains_tokens(query_tokens, signal)
+            for signal in _AGGREGATION_SIGNALS
+        ):
+            scores["database"] += 1
+            matched["database"].append("aggregation+schema:+1")
 
         document_matches: set[str] = set()
         if has_documents:
@@ -296,6 +322,12 @@ class QueryRouter:
         *,
         allow_resolver: bool,
     ) -> RouteDecision:
+        """Select the final intent using the new adaptive Router V2 logic.
+
+        Main target is to use scores, special routing rules, confidence, and
+        winning margin to choose a safe route. If the result is unclear, it may
+        ask the LLM resolver to interpret the question once.
+        """
         query = query.strip()
         if _CONVERSATION.match(query):
             return self._decision(
@@ -403,6 +435,12 @@ class QueryRouter:
 
     @staticmethod
     def _critical_terms(question: str) -> tuple[str, ...]:
+        """Find important facts that an interpreted question must preserve.
+
+        Main target is to collect numbers, product names, named entities, and
+        quoted text from the user's original question so the LLM resolver cannot
+        silently remove or change them.
+        """
         normalized = question.translate(_BANGLA_DIGITS).casefold()
         terms = {
             match.group(0).replace(",", "") for match in _NUMBER.finditer(normalized)
@@ -421,6 +459,12 @@ class QueryRouter:
 
     @staticmethod
     def _valid_rewrite(original: str, interpreted: str) -> tuple[bool, tuple[str, ...]]:
+        """Check that an LLM rewrite keeps the user's important facts unchanged.
+
+        Main target is to reject a rewritten question when it changes a number
+        or removes a critical term. It returns the validation result together
+        with the critical terms found in the original question.
+        """
         critical = QueryRouter._critical_terms(original)
         original_numbers = {
             match.group(0).replace(",", "")
@@ -547,7 +591,11 @@ class QueryRouter:
         registry: SourceRegistry,
         has_documents: bool,
     ) -> RouteDecision:
-        """Preserve the original advisory router for before/after measurement."""
+        """Select an intent using the previous router's simpler logic.
+
+        Main target is to preserve the original keyword-based routing behaviour
+        so it can still run and be compared fairly with the adaptive Router V2.
+        """
         if _CONVERSATION.match(query):
             return self._decision(
                 "conversation",
