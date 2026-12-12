@@ -8,7 +8,7 @@ Files: [editable Draw.io diagram](docs/assessment_pipeline.drawio) · [SVG](docs
 
 ## What the system does
 
-It answers questions from supplied documents and SQLite databases without trusting the language model's memory. The model must call controlled tools, receives retrieved evidence, and then writes a grounded answer. The public API returns exactly `answer`, `citations`, and `status`; detailed evidence and traces remain internal.
+It answers questions using supplied documents and SQLite databases. Direct loan requests can use coded calculations without a chat-model call; other paths use retrieval or model-selected tools. Prompts request evidence-based answers, but grounding is not guaranteed. The public API returns `answer`, `citations`, and `status`; detailed evidence and traces remain internal.
 
 ## Full architecture
 
@@ -28,22 +28,16 @@ PDF / DOCX / XLSX / TXT / images / other supported files
       + BM25 lexical index for exact terms and IDs
 
                           QUERY
-User -> POST /ask -> adaptive routing decision + confidence
+User -> POST /ask -> Router V2 decision
                          |
-              OpenAI-compatible chat model
+        +----------------+------------------+
+        |                |                  |
+  Direct loan     Direct documents     Restricted / full agent
+  coded rules     retrieval + model    model-selected tools
+        |                |                  |
+        +----------------+------------------+
                          |
-                 function/tool calling loop
-                  /                     \
-     search_documents              inspect_databases
-     (vector + BM25/RRF)                  |
-                                      query_database
-                                    (read-only SQLite)
-                  \                     /
-                    cited tool evidence
-                         |
-                grounded final answer
-                         |
-             answer + citations + answered/not_found status
+            answer + citations + answered/not_found status
 ```
 
 ## Ingestion, step by step
@@ -64,13 +58,13 @@ User -> POST /ask -> adaptive routing decision + confidence
 ## Question answering, step by step
 
 1. `/ask` receives `{"question":"..."}`.
-2. Router V2 selects the intent, execution strategy, allowed tools, and confidence. Low-confidence wording receives one validated interpretation before deterministic rerouting.
+2. Router V2 selects the intent, execution strategy, allowed tools, and confidence. Low-confidence wording may receive one checked interpretation before deterministic rerouting; unresolved questions use the broader agent.
 3. Clear loan and document questions use direct paths, database questions receive only read-only SQL tools, and genuine multi-source questions use the full tool loop.
 4. `search_documents` embeds the query, calculates cosine similarity and BM25 scores, then fuses both rankings with reciprocal-rank fusion.
 5. Application-ID questions call deterministic read-only loan tools for lookup, EMI, DBR, effective rates, and eligibility; general SQLite questions use schema inspection and validated SQL.
 6. SQL is opened in read-only mode. Mutating statements, multiple statements, excessive rows, and long-running queries are blocked.
-7. The final model stage receives the evidence and writes the answer. Internal evidence is reduced to the required public fields only.
-8. If evidence is absent, the response uses `not_found` and returns no citations.
+7. The direct loan path formats its deterministic result; other paths may use the model to write an answer. Internal evidence is reduced to the required public fields.
+8. Recognized unknown-answer responses use `not_found` and return no citations. Missing evidence is not a guarantee that the model will always return this status.
 
 ## Start locally with Ollama
 
@@ -139,14 +133,14 @@ or evaluation.
 
 ## Two-minute architecture explanation
 
-> The system has separate ingestion and query paths. During ingestion, it discovers each document, uses a format-specific loader, preserves source metadata such as page, row, sheet, or line range, and creates chunks. It calls an OpenAI-compatible embedding endpoint and stores vectors, text, and metadata in persistent local Chroma storage. BM25 ranks the same chunks lexically, and reciprocal-rank fusion combines both result lists. At query time, Router V2 returns an explainable execution plan. Clear loan and document requests use direct paths, database requests receive restricted read-only SQL tools, and genuine multi-source requests retain full function calling. The final answer is generated only from returned evidence; the API exposes only the required answer, citations, and status.
+> The system has separate ingestion and query paths. During ingestion, it discovers each document, uses a format-specific loader, preserves source metadata such as page, row, sheet, or line range, and creates chunks. It calls an OpenAI-compatible embedding endpoint and stores vectors, text, and metadata in persistent local Chroma storage. BM25 ranks the same chunks lexically, and reciprocal-rank fusion combines both result lists. At query time, Router V2 returns an explainable execution plan. Clear loan and document requests use direct paths, database requests receive restricted read-only SQL tools, and multi-source requests retain full function calling. The system is designed to use returned evidence, but answer grounding must be evaluated; the API exposes answer, citations, and status.
 
 ## What to demonstrate
 
 1. Show `/health` and point out persistent Chroma, cosine vector search, BM25, and reciprocal-rank fusion.
 2. Ask one document-policy question and one applicant question through `/ask`.
 3. Ask one unsupported question and show `not_found` with no citations.
-4. Open a returned citation and explain how page/section metadata prevents untraceable answers.
+4. Open a returned citation and explain how page/section metadata helps trace an answer to its source.
 5. Show the evaluation report and explain that correctness is checked with known answers and expected sources, not by appearance alone.
 
 ## Important tradeoffs to explain

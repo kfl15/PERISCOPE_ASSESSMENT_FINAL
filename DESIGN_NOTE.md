@@ -1,77 +1,69 @@
-# Nodi Bank Loan Desk Assistant — Design Note
+# Nodi Bank Loan Desk Assistant — Router Improvement
 
-## Problem and why it matters
+## Problem and scope
 
-Bank staff need answers that may depend on policy documents, product sheets, circulars, scanned tables, and application records in SQLite. The existing assistant already provides ingestion, retrieval, database tools, loan calculations, and a public API. This final-round improvement focuses on its original advisory router, which used simple terms and generally left every tool available to the model; ambiguous routing and unnecessary model calls were therefore difficult to control or measure.
+- Bank staff need answers from **loan policies** and **application records**.
+- The existing assistant already had document search, SQLite access, loan calculations and an API.
+- The old router suggested a source, but the agent still had broad tool access. For this round, I improved routing **and its execution**.
 
 ## Architecture
 
-![Code-grounded system architecture](docs/assessment_pipeline.svg)
+![Assistant architecture and Router V2 flow](docs/assessment_pipeline.svg)
 
-The upper workflow is the retained assistant foundation. It discovers supported documents and SQLite databases; loaders, local RapidOCR and optional vision produce source-aware chunks. Document search combines OpenAI-compatible embeddings, persistent Chroma cosine search, BM25, and reciprocal-rank fusion, with a BM25-only fallback. SQLite remains separately protected by validated read-only access.
+[Open the editable Draw.io diagram](docs/assessment_pipeline.drawio)
 
-The lower workflow expands only Router V2. At `POST /ask`, weighted English/Bangla signals, schema and filename overlap, an explicitly labelled application ID, confidence, and winning margin produce a `RouteDecision`. A low-confidence question may receive one structured LLM interpretation; numbers and critical terms are validated before one deterministic reroute. The decision selects an existing execution path: direct document retrieval, deterministic loan eligibility, a database agent restricted to inspection/read-only query tools, or the bounded full-agent loop. The public response remains `answer`, `citations`, and `status`.
+- **Routing signals:** English/Bangla phrases, application IDs, database schema and document names.
+- **Execution paths:**
+  - **Loan eligibility:** call the existing eligibility service directly to check an applicant's record against coded rules.
+  - **Policy question:** retrieve relevant document passages, then use them to generate an answer.
+  - **Database question:** let the agent inspect and query the database using restricted read-only tools.
+  - **Uncertain or multi-source question:** use the broader agent when the question needs multiple sources or remains unclear.
+- **Unclear wording:** an optional LLM proposes one rewrite. The router checks detected numbers and key terms before rerouting; rejected or failed rewrites use the original question.
+- **Agent changes:** added execution paths, tool allow-lists and a bounded fallback. The public API remains unchanged.
 
-## Key trade-offs and assumptions
+## Example: Bangla eligibility question
 
-| Decision | Benefit | Cost / assumption |
-|---|---|---|
-| Deterministic router before the agent | Explainable routing, fewer irrelevant tools and model calls | Signals and the confidence threshold are domain-calibrated, not universal |
-| Direct, restricted, and full-agent paths | Clear requests are faster; database access has a smaller tool boundary | More execution branches must be tested and explained |
-| Chroma + BM25 with rank fusion | Covers semantic wording plus exact IDs, codes, and names | Chroma is disk-persistent; BM25 statistics are rebuilt in process |
-| Deterministic EMI, DBR, terms, and eligibility | Prevents model arithmetic or rule drift | The loan-domain implementation must be updated when policies change |
-| Environment-selected OpenAI-compatible clients | The same application code supports Ollama or the supplied gateway | Results and latency still depend on the configured models and hardware |
+**Question:** “আবেদনকারী ১০০৭ যোগ্য কি?” — Is applicant 1007 eligible?
 
-The assessment assumes local supplied sources, read-only SQLite access, and no production authentication or multi-tenant isolation. SQL validation, row/time limits, tool allow-lists, bounded model rounds, one resolver call, one fallback, and source citations are implemented boundaries rather than prompt-only claims.
-
-## How I measured it
-
-`benchmark_results.json` records one local Ollama run on 2026-12-10. Thirty labelled routing cases compare the preserved legacy mode with adaptive routing; eleven public `/ask` cases check expected facts and sources.
-
-| Measure | Legacy | Adaptive |
-|---|---:|---:|
-| Routing accuracy | 20/30 (66.7%) | 30/30 (100%) |
-| End-to-end accuracy | 4/11 (36.4%) | 9/11 (81.8%) |
-| Average model calls/request | 2.09 | 0.73 |
-| Average latency/request | 8.31 s | 2.66 s |
-
-The routing set is small and domain-specific, so confidence is a routing heuristic rather than a probability. Resolver-backed cases are model-dependent; a later spot-check produced 29/30 while keeping zero wrong high-confidence routes.
-
-## What did not work, and what I would do next
-
-The local 1.5B chat model still missed the early-settlement condition and approval-authority table in two end-to-end cases. The low-confidence resolver can also reject a useful spelling correction when the small model returns weak structured output. I kept these failures visible instead of adding answer-specific rules.
-
-Next I would simplify and document `agent.py`, expand the held-out Bangla and misspelling set, run repeated evaluations to measure resolver variance, and move changing policy parameters into versioned configuration. For production, I would add authentication, audit storage, concurrency/load testing, and a reproducible OCR runtime.
-
-Editable architecture: [`docs/assessment_pipeline.drawio`](docs/assessment_pipeline.drawio)
-
----
-
-## Router evolution: previous router vs Router V2
-
-The improvement is limited to the routing decision layer. Document ingestion, retrieval, database tools, loan calculations, `agent.py`, and the public API remain the existing assistant foundation.
-
-| Area | Previous router — `_legacy_plan()` | Router V2 — adaptive mode |
-|---|---|---|
-| Input matching | Lowercase substring checks and simple token sets. | `_tokens()` normalizes English/Bangla text and digits; `_contains_tokens()` matches complete words and phrases. |
-| Application ID | `_LEGACY_APPLICATION_ID` recognized only an unlabelled `10xx` number when a loan term was also present. | `extract_application_id()` accepts explicitly labelled English or Bangla IDs and avoids treating an arbitrary number as an ID. |
-| Routing evidence | Scored only document and database hints using legacy terms, schema overlap, and document-name overlap. | `_score()` separately scores documents, database, and loan using weighted bilingual signals, schema overlap, filename overlap, aggregation context, and an explicit application ID. |
-| Decision rule | A two-point document/database lead selected that source; otherwise it returned hybrid. Document/database/hybrid confidence was recorded as `0.0`. | `_adaptive_plan()` handles conversation, multi-source and hard-loan cases, ranks available routes, and calculates winning margin and confidence against the configurable threshold. |
-| Tool access | Every non-conversation route became `full_agent` with all tools available. | `_strategy()` selects no tools, a direct tool, restricted database tools, or the bounded full agent. |
-| Unclear questions | Returned hybrid and let the full tool-calling agent inspect both sources. | `_resolve()` may interpret the question once. `_critical_terms()` and `_valid_rewrite()` protect numbers, product names, named entities, and quoted text before one deterministic reroute. Failure keeps the original question and safely uses the full agent. |
-| Explainability | Returned a basic intent, reason, and document/database scores. | `_decision()` builds a `RouteDecision` containing intent, reason, confidence, margin, route scores, matched signals, application ID, execution strategy, and allowed tools. |
-
-### Router V2 function map
-
-| Function | Work performed |
+| Previous router | Router V2 |
 |---|---|
-| `plan()` | Selects preserved legacy mode or adaptive Router V2 using configuration. |
-| `_tokens()` | Produces normalized complete-word tokens while preserving English and Bangla text. |
-| `_contains_tokens()` | Checks complete signal words or phrases without accidental partial-word matches. |
-| `extract_application_id()` | Extracts only an explicitly labelled English or Bangla application ID. |
-| `_score()` | Collects document, database, and loan evidence; it does not choose the final intent. |
-| `_adaptive_plan()` | Applies special rules, ranks routes, calculates margin/confidence, and invokes the resolver only when needed. |
-| `_resolve()` | Requests one structured LLM interpretation and reroutes only an accepted rewrite. |
-| `_critical_terms()` / `_valid_rewrite()` | Find and protect important facts from being silently changed by the resolver. |
-| `_strategy()` | Converts the selected intent into the execution strategy and tool allow-list. |
-| `_decision()` | Packages the selected route and its evidence into the final `RouteDecision`. |
+| **1. Read the question.**<br>• The ID pattern does not match Bangla digits `১০০৭`.<br><br>**2. Choose a route.**<br>• Select the broader **hybrid** agent.<br><br>**3. Ask the LLM to choose a tool.**<br>• It may select `check_eligibility`.<br><br>**4. Run the chosen tool.**<br>• If eligibility is selected, read and check the application.<br><br>**5. Ask the LLM to continue.**<br>• Use the tool result to prepare an answer. | **1. Read and route the question.**<br>• Normalize `১০০৭` to `1007`.<br>• Recognize the eligibility question and select **loan**.<br><br>**2. Check eligibility directly.**<br>• Call `check_eligibility(1007)` and apply the coded rules.<br><br>**3. Return the result.**<br>• Format the answer directly—no chat-model call on this successful path. |
+
+- **Evidence:** case `L03` in `offline_routing_report.json`, with the LLM resolver disabled.
+- **Routing result:** previous → `hybrid`; V2 → `loan` (the expected route).
+- **Time:** the recorded 11-question run averaged **8.31 seconds** for legacy and **2.66 seconds** for V2. This is an overall average, not a measurement of this specific question.
+- **Limit:** the previous steps show a possible tool-calling sequence; the LLM may choose different tools. The routing test does not measure the final answer for this case.
+
+## Example: when the model does not choose a tool
+
+**Question:** “What is the monthly EMI for applicant 1007?”
+
+| Previous router | Router V2 |
+|---|---|
+| **1. Route the question.**<br>• Send it to the agent with the `loan` hint.<br><br>**2. Ask the model to choose a tool.**<br>• In this simulated failure, the model returns no tool call.<br><br>**3. Retry the model.**<br>• The simulated model again returns no tool call.<br><br>**4. Result:** “I don't know based on the provided sources.” | **1. Route the question.**<br>• Select the direct loan path.<br><br>**2. Run the eligibility tool.**<br>• Read applicant `1007` and calculate the EMI using the existing rules.<br><br>**3. Result:** about **BDT 9,893 per month**.<br>• No chat-model call is needed on this successful path. |
+
+- **What this demonstrates:** V2 can answer this question even when tool selection by a model fails.
+- **Test condition:** this was a controlled simulation using a fake model that returned no tool call twice; it was not a live-model benchmark or proof that the previous router always fails.
+
+## Measurement
+
+| Measurement | Previous | V2 |
+|---|---:|---:|
+| Routing matches, resolver disabled | 20/30 | 28/30 |
+| Routing matches, earlier model-backed run | 20/30 | 30/30 |
+| End-to-end checks passed, earlier run | 4/11 | 9/11 |
+| Average model calls per request, earlier run | 2.09 | 0.73 |
+| Average request latency, earlier run | 8.31 s | 2.66 s |
+
+- **Limit:** small, domain-specific test sets; the saved model-backed run lacks detailed per-request traces. Legacy mode is evaluated within the current codebase.
+
+## Next step: source-aware SourceRegistry
+
+- Extend `SourceRegistry` to record each file's type and recommended extraction method.
+- Select an extractor for each source:
+  - Text or Markdown → text extraction.
+  - HTML → extract readable text.
+  - PDF with embedded text → PDF text extraction.
+  - Scanned PDF → OCR, with a vision-language model where needed.
+- Process different files concurrently: register each source, then extract and chunk it while other files are being registered or processed.
+- The project already discovers sources and selects loaders; this plan would make the registry's extraction decisions explicit and support parallel processing.

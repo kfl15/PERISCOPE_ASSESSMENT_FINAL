@@ -97,7 +97,7 @@
   <text class="body" x="865" y="618" text-anchor="middle"><tspan x="865">Apply special-case rules</tspan><tspan x="865" dy="18">Rank available routes</tspan><tspan x="865" dy="18">Calculate winning margin</tspan><tspan x="865" dy="18">Calculate confidence</tspan></text>
 
   <polygon class="decision" points="1065,577 1130,635 1065,693 1000,635"/>
-  <text class="title" x="1065" y="626" text-anchor="middle"><tspan x="1065">Route</tspan><tspan x="1065" dy="19">trusted?</tspan></text>
+  <text class="title" x="1065" y="626" text-anchor="middle"><tspan x="1065">Route</tspan><tspan x="1065" dy="19">clear?</tspan></text>
 
   <rect class="output" x="1190" y="545" width="335" height="185" rx="12"/>
   <text class="title" x="1357.5" y="574" text-anchor="middle">RouteDecision</text>
@@ -109,10 +109,10 @@
 
   <rect class="box blue" x="1120" y="755" width="405" height="120" rx="12"/>
   <text class="title" x="1322.5" y="783" text-anchor="middle">Validate, Then Reroute Once</text>
-  <text class="body" x="1322.5" y="808" text-anchor="middle"><tspan x="1322.5">Preserve numbers, IDs, names and quoted terms</tspan><tspan x="1322.5" dy="18">Accepted rewrite → deterministic reroute</tspan><tspan x="1322.5" dy="18">Rejected / malformed → full agent with original question</tspan></text>
+  <text class="body" x="1322.5" y="808" text-anchor="middle"><tspan x="1322.5">Check detected numbers and key terms</tspan><tspan x="1322.5" dy="18">Accepted rewrite → deterministic reroute</tspan><tspan x="1322.5" dy="18">Rejected / malformed → full agent with original question</tspan></text>
 
   <path class="edge" d="M210 635 H245"/><path class="edge" d="M455 635 H495"/><path class="edge" d="M715 635 H755"/><path class="edge" d="M975 635 H1000"/>
-  <path class="pedge" d="M1130 635 H1190"/><text class="label" x="1152" y="623">trusted</text>
+  <path class="pedge" d="M1130 635 H1190"/><text class="label" x="1152" y="623">clear</text>
   <path class="pedge" d="M1065 693 V735 H948 V765"/><text class="label" x="965" y="726">low confidence</text>
   <path class="edge" d="M1065 818 H1120"/>
   <path class="pedge" d="M1323 755 V730"/>

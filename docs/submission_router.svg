@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="180" viewBox="0 0 1000 180">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#64748b"/></marker></defs>
+<g fill="none" stroke="#64748b" stroke-width="2.5" marker-end="url(#a)"><path d="M165 90 H205"/><path d="M405 90 H455 V30 H500"/><path d="M405 90 H500"/><path d="M405 90 H455 V150 H500"/></g>
+<g font-family="Arial,sans-serif" fill="#172b4d" text-anchor="middle"><rect x="15" y="61" width="150" height="58" rx="8" fill="#eff6ff" stroke="#60a5fa"/><text x="90" y="85" font-size="18" font-weight="bold">Question</text><text x="90" y="105" font-size="14">English / Bangla</text>
+<rect x="205" y="61" width="200" height="58" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/><text x="305" y="85" font-size="18" font-weight="bold">Router V2</text><text x="305" y="105" font-size="14">rules, scores, ID</text>
+<rect x="500" y="5" width="475" height="50" rx="8" fill="#ecfdf5" stroke="#34d399"/><text x="737" y="26" font-size="16" font-weight="bold">Clear loan / document question</text><text x="737" y="44" font-size="14">Direct eligibility / document search</text>
+<rect x="500" y="65" width="475" height="50" rx="8" fill="#eff6ff" stroke="#60a5fa"/><text x="737" y="86" font-size="16" font-weight="bold">Database question</text><text x="737" y="104" font-size="14">Agent with restricted read-only tools</text>
+<rect x="500" y="125" width="475" height="50" rx="8" fill="#fff7ed" stroke="#fb923c"/><text x="737" y="146" font-size="16" font-weight="bold">Unclear / multi-source question</text><text x="737" y="164" font-size="14">Optional interpretation; broader agent when needed</text></g></svg>

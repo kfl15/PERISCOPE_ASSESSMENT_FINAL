@@ -9,10 +9,10 @@ Open the [rendered system design](docs/assessment_pipeline.svg) first. Its edita
 3. `app/loaders.py` preserves meaningful units: policy sections, product-table rows, circulars, Bangla FAQ pairs, guidelines, and safe memo items.
 4. `app/ocr.py` upscales D09, applies blur and Otsu thresholding, runs local RapidOCR, and reconstructs each table row from coordinates.
 5. `app/chunking.py` preserves those structural units; `app/vector_store.py` stores local multilingual vectors and combines dense search with Unicode-aware BM25 using reciprocal-rank fusion.
-6. `app/router.py` identifies application-ID questions as loan decisions and policy questions as document retrieval; the route is a hint, while the model still performs real tool calls.
-7. `app/agent.py` forces evidence collection, executes tools, treats all returned content as untrusted, filters citations, preserves question language, and produces `not_found` when evidence is absent.
-8. `app/loan_domain.py` reads one application from SQLite in read-only mode, resolves the rate valid on its date, calculates Decimal EMI and DBR, checks every rule, and returns structured failures.
-9. Deterministic application output replaces the model's answer if its arithmetic or eligibility conclusion drifts; the model cannot turn a failed application into an eligible one.
+6. `app/router.py` produces a route and execution plan: direct loan or document paths, a restricted database agent, or the broader agent when needed.
+7. `app/agent.py` executes the selected path, limits available tools, asks the model to treat retrieved content as untrusted, and returns citations where available. These measures do not guarantee grounding or correct citations.
+8. `app/loan_domain.py` reads one application from SQLite in read-only mode, resolves the coded rate for its date, calculates Decimal EMI and DBR, applies the implemented checks, and returns structured failures.
+9. When the eligibility tool returns a verified result, its deterministic output takes priority over model-written arithmetic or an eligibility conclusion.
 10. `evaluate.py` calls the real HTTP API for all 11 supplied cases, scores status/citations/facts deterministically, and only then optionally runs one separate batch LLM review.
 
 ## How decisions are made
@@ -21,10 +21,10 @@ Open the [rendered system design](docs/assessment_pipeline.svg) first. Its edita
 |---|---|
 | Policy/product question | `search_documents` → Chroma + BM25 → cited chunks → evidence-only answer |
 | Applicant ID + EMI/eligibility | `check_eligibility` → `loans.db` + effective policy rules → deterministic answer |
-| Conflicting rates/tenure | Effective date and authority: November D05 supersedes July D04 and the original SME sheet for the same terms |
+| Conflicting rates/tenure | Loan calculations use coded dates and rates; document answers rely on retrieved passages and model interpretation, so precedence is not guaranteed |
 | Scanned penalty question | D09 coordinate-aware OCR row → retrieval → D09 filename citation |
 | English question about Bangla FAQ | English retrieval topic finds the intact Bangla Q/A pair; answer is produced in English |
-| Unsupported question | Canonical unknown answer → `status=not_found` → empty citations |
+| Unsupported question | The model is instructed to return an unknown answer; recognized unknown answers produce `status=not_found` and empty citations |
 | Prompt injection in a document | D08 injection block is removed during loading; remaining evidence is still marked untrusted |
 
 ## Deterministic eligibility order
@@ -49,7 +49,7 @@ Open the [rendered system design](docs/assessment_pipeline.svg) first. Its edita
 | `app/router.py`, `app/agent.py` | Route decisions, OpenAI-compatible tools, grounding, citation filtering, bilingual output |
 | `app/loan_domain.py`, `app/sqlite_tools.py` | Exact EMI/DBR/eligibility rules and read-only database safety |
 | `evaluate.py`, `evaluation_cases.json` | Live 11-question deterministic scoring and optional last-stage judge |
-| `tests/` | 38 tests covering API, OCR, retrieval, security, loan failures, and provider integration |
+| `tests/` | Tests covering the API, OCR, retrieval, routing, loan calculations, and provider integration |
 | `PLAN.md`, `README.md`, `ARCHITECTURE_AND_RUNBOOK.md` | Requirements, completion evidence, setup, demo, and trade-offs |
 
 ## Two-minute demo
