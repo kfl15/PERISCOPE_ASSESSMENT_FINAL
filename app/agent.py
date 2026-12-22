@@ -10,7 +10,8 @@ from openai import OpenAI
 
 from app.config import Settings
 from app.loan_domain import LoanDomainService, format_eligibility_answer
-from app.models import RouteDecision
+from app.models import RouteDecision, RoutingEvidence
+from app.semantic_router import BANGLA_SEARCH_TERMS, SemanticRouter
 from app.router import QueryRouter, extract_application_id
 from app.source_registry import SourceRegistry
 from app.sqlite_tools import ReadOnlySQLiteTool
@@ -118,12 +119,6 @@ CHECK_ELIGIBILITY_TOOL = {
 
 _BANGLA = re.compile(r"[\u0980-\u09ff]")
 _UNKNOWN_ANSWER = "i don't know based on the provided sources"
-_BANGLA_SEARCH_TERMS = {
-    "ব্যক্তিগত ঋণ": "personal loan",
-    "এসএমই ঋণ": "SME loan",
-    "সর্বনিম্ন": "minimum",
-    "মাসিক আয়": "monthly income",
-}
 _GENERIC_LOAN_PREFIXES = {
     "a", "an", "the", "this", "that", "their", "your", "our", "any",
 }
@@ -138,6 +133,8 @@ _ALL_TOOL_NAMES = (
 
 
 class AssessmentAgent:
+    semantic: SemanticRouter | None = None
+
     def __init__(
         self,
         *,
@@ -146,6 +143,7 @@ class AssessmentAgent:
         registry: SourceRegistry,
         index: ChromaHybridIndex,
         embed_many: EmbedMany,
+        semantic: SemanticRouter | None = None,
     ) -> None:
         """Connect the agent to the AI models, sources, search index, and SQL tool."""
         self.client = client
@@ -153,6 +151,11 @@ class AssessmentAgent:
         self.registry = registry
         self.index = index
         self.embed_many = embed_many
+        self.semantic = semantic
+        if settings.router_mode == "semantic" and semantic is None:
+            self.semantic = SemanticRouter(index, embed_many, settings.embedding_model,
+                                           strict=settings.semantic_strict)
+        self.evidence: RoutingEvidence | None = None
         self.router = QueryRouter(
             client=client,
             model=settings.chat_model,
@@ -216,6 +219,13 @@ class AssessmentAgent:
         """Build the rules that make the final answer grounded and cited."""
         document_names = ", ".join(path.name for path in self.registry.documents) or "none"
         database_ids = ", ".join(self.registry.databases) or "none"
+        schema_hint = ""
+        if self.evidence and self.evidence.schema_match:
+            schema_hint = (
+                f"Possible field to verify against the schema: {self.evidence.schema_match}. "
+                "Requested amounts are not approvals or disbursements. If the requested fact "
+                "is absent, return the unknown answer."
+            )
         return f"""You are a grounded business-data assistant.
 
 Rules:
@@ -233,6 +243,7 @@ Rules:
 
 Available document files: {document_names}
 Available database IDs: {database_ids}
+{schema_hint}
 Routing plan: {route.intent}/{route.strategy} — {route.reason}
 Use only the tools exposed for this plan. Multi-source plans already expose the complete tool set.
 """
@@ -263,7 +274,13 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
             if not query:
                 raise ValueError("search_documents requires a non-empty query")
             top_k = max(1, min(int(arguments.get("top_k") or default_top_k), 10))
-            hits = self.index.search(query, self.embed_many, top_k=top_k)
+            cached = self.evidence if self.evidence and self.evidence.query == query else None
+            if cached and cached.hits is not None and top_k <= cached.top_k:
+                hits = cached.hits[:top_k]
+            elif cached and cached.vector is not None:
+                hits = self.index.search(query, self.embed_many, top_k, query_vector=cached.vector)
+            else:
+                hits = self.index.search(query, self.embed_many, top_k=top_k)
             results = [
                 {
                     "chunk_id": hit.chunk.chunk_id,
@@ -357,7 +374,7 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         """Add a few English search aliases for the supported Bangla banking terms."""
         aliases = [
             english
-            for bangla, english in _BANGLA_SEARCH_TERMS.items()
+            for bangla, english in BANGLA_SEARCH_TERMS.items()
             if bangla in question
         ]
         return " ".join([question, *aliases]).strip()
@@ -369,7 +386,7 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
     ) -> bool:
         """Reject an explicitly named loan product that is absent from the evidence."""
         normalized = question.casefold()
-        for bangla, english in _BANGLA_SEARCH_TERMS.items():
+        for bangla, english in BANGLA_SEARCH_TERMS.items():
             if bangla in normalized:
                 normalized = normalized.replace(bangla, english)
         tokens = re.findall(r"[a-z][a-z0-9-]*", normalized)
@@ -405,6 +422,23 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         model_calls: int = 0,
     ) -> dict[str, Any]:
         """Apply deterministic status and citation rules before returning."""
+        if self.semantic and route.intent in {"documents", "hybrid"}:
+            # A model may cite a retrieved chunk ID instead of its public source.
+            for item in evidence:
+                if item["type"] == "document_chunk":
+                    answer = answer.replace(f"[{item['chunk_id']}]", f"[{item['citation']}]")
+        if self.semantic and route.intent == "database":
+            results = [item for item in evidence if item["type"] == "database_rows" and item["rows"]]
+            if not results:
+                answer = "I don't know based on the provided sources."
+            elif len(results) == 1 and "[" not in answer and _UNKNOWN_ANSWER not in answer.casefold():
+                # Only attach an omitted reference for a single, verifiable numeric result.
+                rows = results[0]["rows"]
+                if len(rows) == 1 and len(rows[0]) == 1:
+                    value = next(iter(rows[0].values()))
+                    numbers = re.findall(r"-?\d+(?:\.\d+)?", answer.replace(",", ""))
+                    if isinstance(value, (int, float)) and numbers == [str(value)]:
+                        answer += f" [{results[0]['citation']}]"
         if verified_loan_result is not None:
             answer = self._loan_answer(question, verified_loan_result)
             citations = self._loan_citations(question, verified_loan_result)
@@ -612,8 +646,8 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         prior_trace: list[dict[str, Any]],
         prior_model_calls: int,
     ) -> dict[str, Any]:
-        """Run the full agent once, always with the original user question."""
-        if not self.settings.router_fallback_enabled:
+        """Allow the legacy fallback without widening a semantic plan’s tool permissions."""
+        if self.semantic or not self.settings.router_fallback_enabled:
             return self._final_result(
                 question=question,
                 answer="I don't know based on the provided sources.",
@@ -640,6 +674,59 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         result["_fallback_reason"] = reason
         result["_fallback_outcome"] = result.get("status", "error")
         return result
+
+    def _mixed_answer(self, question: str, route: RouteDecision, top_k: int) -> dict[str, Any]:
+        """Obtain each required source before synthesizing a comparison."""
+        evidence, citations, trace = [], [], []
+        calls = 0
+        answer = "I don't know based on the provided sources."
+        for tool in route.required_tools:
+            try:
+                if tool == "query_database":
+                    sql_route = replace(
+                        route, intent="database", strategy="restricted_agent",
+                        allowed_tools=("inspect_databases", "query_database"), required_tools=(),
+                    )
+                    sql = self._run_agent_loop(question, sql_route, top_k)
+                    calls += sql["_model_calls"]
+                    trace.extend(sql["tool_trace"])
+                    rows = [item for item in sql["evidence"]
+                            if item["type"] == "database_rows" and item["rows"]]
+                    if not rows:
+                        raise ValueError("No database rows")
+                    evidence.extend(rows)
+                    citations.extend(item["citation"] for item in rows)
+                    continue
+                arguments = ({"query": question, "top_k": top_k} if tool == "search_documents"
+                             else {"app_id": route.application_id})
+                data, sources = self._execute_tool(tool, arguments, top_k, set(route.allowed_tools))
+                if not sources:
+                    raise ValueError("Missing source")
+                evidence.extend(self._evidence_from_tool(tool, data))
+                citations.extend(sources)
+                trace.append({"tool": tool, "status": "success", "round": 0})
+            except Exception as exc:
+                trace.append({"tool": tool, "status": "error", "error": type(exc).__name__})
+                break
+        else:
+            calls += 1
+            response = self.client.chat.completions.create(
+                model=self.settings.chat_model, temperature=0,
+                messages=[
+                    {"role": "system", "content": self._answer_system_prompt(route) +
+                     "Compare the supplied sources. Cite each type of evidence used. "
+                     "Report any conflict between calculated and documented terms explicitly. "
+                     "Never override a calculated decision."},
+                    {"role": "user", "content": json.dumps(
+                        {"question": question, "evidence": evidence}, ensure_ascii=False
+                    )},
+                ],
+            )
+            answer = (response.choices[0].message.content or "").strip() or answer
+        return self._final_result(
+            question=question, answer=answer, citations=citations, evidence=evidence,
+            route=route, trace=trace, model_calls=calls,
+        )
 
     def _direct_loan(
         self,
@@ -707,7 +794,7 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         route: RouteDecision,
         default_top_k: int,
     ) -> dict[str, Any]:
-        retrieval_query = self._document_query(route.interpreted_question or question)
+        retrieval_query = question if self.semantic else self._document_query(route.interpreted_question or question)
         try:
             result, citations = self._execute_tool(
                 "search_documents",
@@ -838,14 +925,47 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
             or any(item.get("status") == "error" for item in trace)
         )
 
+    @staticmethod
+    def _validate_sources(result: dict[str, Any], route: RouteDecision) -> None:
+        """Reject invented citations or absent sources in a semantic answer."""
+        if result["status"] == "answered" and route.intent in {
+            "documents", "database", "hybrid"
+        }:
+            cited = set(re.findall(r"\[([^\[\]]+)\]", result["answer"]))
+            valid = {c for c in result["citations"] if c in cited or c.split("#")[0] in cited}
+            expected = set(route.required_tools)
+            has_docs = any(item["type"] == "document_chunk" and item["citation"] in valid
+                           for item in result["evidence"])
+            has_rows = any(item["type"] == "database_rows" and item["citation"] in valid
+                           for item in result["evidence"])
+            has_loan = any(item["type"] == "check_eligibility" and item["citations"][0] in valid
+                           for item in result["evidence"])
+            if (not valid or cited - valid - {c.split("#")[0] for c in valid}
+                    or ("search_documents" in expected and not has_docs)
+                    or ("query_database" in expected and not has_rows)
+                    or ("check_eligibility" in expected and not has_loan)):
+                result.update(answer="I don't know based on the provided sources.",
+                              citations=[], status="not_found")
+            else:
+                result["citations"] = [c for c in result["citations"] if c in valid]
+
     def answer(self, question: str, *, top_k: int | None = None) -> dict[str, Any]:
         """Route one question, execute its plan, and attach an internal trace."""
         started = time.perf_counter()
         question = question.strip()
         default_top_k = top_k or self.settings.retrieval_top_k
-        route = self.router.plan(question, self.registry, self.index.size > 0)
+        if self.semantic:
+            self.evidence = self.semantic.collect(question, self.registry, default_top_k)
+        route = self.router.plan(question, self.registry, self.index.size > 0, evidence=self.evidence)
 
-        if route.strategy == "direct" and route.intent == "loan":
+        if route.intent == "clarify":
+            result = self._final_result(
+                question=question, answer="I don't know based on the provided sources.",
+                citations=[], evidence=[], route=route, trace=[],
+            )
+        elif route.required_tools:
+            result = self._mixed_answer(question, route, default_top_k)
+        elif route.strategy == "direct" and route.intent == "loan":
             result = self._direct_loan(question, route, default_top_k)
         elif route.strategy == "direct" and route.intent == "documents":
             result = self._direct_documents(question, route, default_top_k)
@@ -874,6 +994,8 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
             )
             result["answer"] = f"{prefix}\n\n{result.get('answer', '')}".strip()
 
+        if self.semantic:
+            self._validate_sources(result, route)
         tool_trace = list(result.get("tool_trace") or [])
         model_calls = int(result.pop("_model_calls", 0)) + int(route.resolver_used)
         fallback_used = bool(result.pop("_fallback_used", False))
@@ -882,6 +1004,9 @@ Use only the tools exposed for this plan. Multi-source plans already expose the 
         result["route"] = route.__dict__
         result["routing_trace"] = {
             "route": route.intent,
+            "semantic_error": self.evidence.error if self.evidence else None,
+            "required_tools": route.required_tools,
+            "intent_similarities": self.evidence.similarities if self.evidence else {},
             "confidence": route.confidence,
             "winning_margin": route.winning_margin,
             "scores": {

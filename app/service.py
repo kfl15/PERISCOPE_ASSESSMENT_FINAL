@@ -8,6 +8,7 @@ from app.ai_client import create_ai_client, create_embedding_client
 from app.chunking import chunk_sections
 from app.config import Settings
 from app.loaders import UnsupportedDocumentError, load_document
+from app.semantic_router import SemanticRouter
 from app.source_registry import SourceRegistry
 from app.vector_store import ChromaHybridIndex
 from app.vision import VisionDescriber
@@ -24,7 +25,12 @@ class AssistantService:
             persist_directory=settings.chroma_path,
             collection_name=settings.chroma_collection,
             min_vector_similarity=settings.min_vector_similarity,
+            embedding_model=settings.embedding_model,
         )
+        self.semantic = SemanticRouter(
+            self.index, self.embed_many, settings.embedding_model,
+            strict=settings.semantic_strict, batch_size=settings.embedding_batch_size,
+        ) if settings.router_mode == "semantic" else None
         self.lock = threading.RLock()
         self.last_ingestion: dict[str, Any] | None = None
         self.last_ingestion_error: str | None = None
@@ -37,6 +43,8 @@ class AssistantService:
             input=texts,
         )
         ordered = sorted(response.data, key=lambda item: item.index)
+        if [item.index for item in ordered] != list(range(len(texts))):
+            raise ValueError("Embedding response has missing or duplicated indices")
         return [list(item.embedding) for item in ordered]
 
     def ingest(self) -> dict[str, Any]:
@@ -86,9 +94,12 @@ class AssistantService:
             except Exception as exc:
                 # Keep exact-term document retrieval available if the embedding
                 # provider is absent or temporarily unavailable.
-                message = f"Embedding unavailable; using BM25-only retrieval: {exc}"
+                if self.settings.semantic_strict:
+                    self.last_ingestion_error = type(exc).__name__
+                    raise RuntimeError("Strict ingestion requires embeddings") from exc
+                message = f"Embedding unavailable; using BM25-only retrieval: {type(exc).__name__}"
                 warnings.append(message)
-                self.index.build_lexical(chunks, error=str(exc))
+                self.index.build_lexical(chunks, error=type(exc).__name__)
 
             self.last_ingestion_error = None
             self.last_ingestion = {
@@ -107,6 +118,8 @@ class AssistantService:
     def answer(self, question: str, *, top_k: int | None = None) -> dict[str, Any]:
         """Return the agent's answer together with citations and supporting evidence."""
         with self.lock:
+            if self.settings.semantic_strict and self.last_ingestion_error:
+                raise RuntimeError("Strict routing blocked by a failed ingestion")
             # Databases can be added without rebuilding document embeddings.
             self.registry.refresh()
             agent = AssessmentAgent(
@@ -115,6 +128,7 @@ class AssistantService:
                 registry=self.registry,
                 index=self.index,
                 embed_many=self.embed_many,
+                semantic=self.semantic,
             )
             result = agent.answer(question, top_k=top_k)
             if not self.settings.include_debug_trace:
@@ -127,6 +141,8 @@ class AssistantService:
         """Return ranked document chunks without asking the chat model."""
         with self.lock:
             hits = self.index.search(query, self.embed_many, top_k or self.settings.retrieval_top_k)
+            if self.settings.semantic_strict and (not self.index.dense_available or self.index.last_dense_error):
+                raise RuntimeError("Strict retrieval requires a successful dense search")
             return [
                 {
                     "citation": hit.chunk.citation,
@@ -154,8 +170,16 @@ class AssistantService:
 
     def health(self) -> dict[str, Any]:
         """Return the current provider, source, ingestion, and index status."""
+        error = self.semantic.last_error if self.semantic else None
+        degraded = bool(error or self.last_ingestion_error or self.index.last_dense_error
+                        or (self.index.size and not self.index.dense_available))
         return {
-            "status": "ready" if not self.last_ingestion_error else "degraded",
+            "status": "degraded" if degraded else "ready",
+            "router_mode": self.settings.router_mode,
+            "semantic_strict": self.settings.semantic_strict,
+            "semantic_error": error,
+            "last_semantic_query": self.semantic.last_status if self.semantic else "disabled",
+            "lexical_available": bool(self.index.size),
             "provider": {
                 "chat_base_url": self.settings.ai_base_url,
                 "chat_model": self.settings.chat_model,
