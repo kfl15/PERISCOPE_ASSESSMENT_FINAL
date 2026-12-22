@@ -73,6 +73,7 @@ class Settings:
     include_debug_trace: bool = _bool("INCLUDE_DEBUG_TRACE", True)
 
     router_mode: str = os.getenv("ROUTER_MODE", "adaptive").strip().lower()
+    semantic_strict: bool = _bool("SEMANTIC_STRICT", False)
     router_confidence_threshold: float = float(
         os.getenv("ROUTER_CONFIDENCE_THRESHOLD", "0.80")
     )

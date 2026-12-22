@@ -56,10 +56,12 @@ class ChromaHybridIndex:
         persist_directory: Path,
         collection_name: str = "assessment_documents",
         min_vector_similarity: float = 0.12,
+        embedding_model: str | None = None,
     ) -> None:
         """Open persistent Chroma storage and prepare the BM25 information."""
         self.persist_directory = Path(persist_directory)
         self.persist_directory.mkdir(parents=True, exist_ok=True)
+        self.embedding_model = embedding_model
         self.collection_name = collection_name
         self.min_vector_similarity = min_vector_similarity
         self.client = chromadb.PersistentClient(
@@ -109,7 +111,7 @@ class ChromaHybridIndex:
             "dense_index": (
                 "cosine vector search" if self.dense_available else "unavailable"
             ),
-            "last_dense_error": self.last_dense_error,
+            "last_dense_error": "Dense retrieval unavailable" if self.last_dense_error else None,
             "lexical_index": "BM25 in process",
             "fusion": "reciprocal-rank fusion" if self.dense_available else "BM25 only",
         }
@@ -161,6 +163,10 @@ class ChromaHybridIndex:
             or metadata.get("dense_available", "1") == "1"
             for metadata in metadatas
         )
+        stored_model = (self.collection.metadata or {}).get("embedding_model")
+        if self.dense_available and self.embedding_model and stored_model and stored_model != self.embedding_model:
+            self.dense_available = False
+            self.last_dense_error = "Embedding model differs. Rebuild index."
         chunks = [
             self._chunk_from_record(str(chunk_id), str(document or ""), metadata)
             for chunk_id, document, metadata in zip(ids, documents, metadatas)
@@ -225,12 +231,14 @@ class ChromaHybridIndex:
         matrix = np.asarray(embeddings, dtype=np.float32)
         if matrix.ndim != 2 or matrix.shape[0] != len(chunks) or matrix.shape[1] == 0:
             raise RuntimeError("Embedding endpoint returned invalid vector dimensions.")
-        if not np.isfinite(matrix).all():
-            raise RuntimeError("Embedding endpoint returned non-finite vector values.")
+        if not np.isfinite(matrix).all() or np.any(np.linalg.norm(matrix, axis=1) == 0):
+            raise RuntimeError("Embedding endpoint returned a zero or non-finite vector.")
 
         # Recreate only after all embeddings succeed. This removes stale records and
         # allows a different onsite embedding model to use a different vector size.
         self._recreate_collection()
+        if self.embedding_model:
+            self.collection.modify(metadata={"embedding_model": self.embedding_model})
         chroma_batch_size = min(batch_size, self.client.get_max_batch_size())
         for start in range(0, len(chunks), chroma_batch_size):
             batch_chunks = chunks[start: start + chroma_batch_size]
@@ -269,7 +277,8 @@ class ChromaHybridIndex:
             scores[index] = score
         return scores
 
-    def search(self, query: str, embed_many: EmbedMany, top_k: int = 5) -> list[SearchHit]:
+    def search(self, query: str, embed_many: EmbedMany, top_k: int = 5,
+               *, query_vector: list[float] | None = None) -> list[SearchHit]:
         """Combine vector and BM25 rankings and return the best chunks."""
         # Step 1: embed the question and find semantic matches in Chroma when
         # available. A provider outage degrades this request to BM25 instead of
@@ -281,9 +290,12 @@ class ChromaHybridIndex:
         dense_distances: list[float] = []
         if self.dense_available:
             try:
-                query_embeddings = embed_many([query])
+                query_embeddings = [query_vector] if query_vector is not None else embed_many([query])
                 if len(query_embeddings) != 1 or not query_embeddings[0]:
                     raise RuntimeError("Embedding endpoint returned an invalid query vector.")
+                vector = np.asarray(query_embeddings[0], dtype=np.float32)
+                if vector.ndim != 1 or not np.isfinite(vector).all() or not np.linalg.norm(vector):
+                    raise ValueError("Invalid query vector")
                 dense_results = self.collection.query(
                     query_embeddings=[query_embeddings[0]],
                     n_results=candidate_count,
@@ -297,6 +309,7 @@ class ChromaHybridIndex:
         dense_rank = {
             str(chunk_id): rank
             for rank, chunk_id in enumerate(dense_ids, start=1)
+            if 1.0 - dense_distances[rank - 1] >= self.min_vector_similarity
         }
         # The collection uses cosine distance, where similarity = 1 - distance.
         dense_scores = {
@@ -306,10 +319,11 @@ class ChromaHybridIndex:
 
         # Step 2: independently rank chunks by exact-word BM25 matching.
         lexical_scores_array = self._bm25_scores(tokenize(query))
-        lexical_order = np.argsort(-lexical_scores_array)[:candidate_count]
+        lexical_order = np.argsort(-lexical_scores_array, kind="stable")[:candidate_count]
         lexical_rank = {
             self.chunks[int(index)].chunk_id: rank
             for rank, index in enumerate(lexical_order, start=1)
+            if lexical_scores_array[index] > 0
         }
         lexical_scores = {
             chunk.chunk_id: float(lexical_scores_array[index])
@@ -320,12 +334,9 @@ class ChromaHybridIndex:
         candidates = set(dense_rank) | set(lexical_rank)
         scored: list[tuple[str, float]] = []
         for chunk_id in candidates:
-            dense = dense_scores.get(chunk_id, -1.0)
-            lexical = lexical_scores.get(chunk_id, 0.0)
-            rrf = 1 / (60 + dense_rank.get(chunk_id, candidate_count + 1))
-            rrf += 1 / (60 + lexical_rank.get(chunk_id, candidate_count + 1))
-            if dense >= self.min_vector_similarity or lexical > 0:
-                scored.append((chunk_id, rrf))
+            rrf = sum(1 / (60 + ranks[chunk_id]) for ranks in (dense_rank, lexical_rank)
+                      if chunk_id in ranks)
+            scored.append((chunk_id, rrf))
         scored.sort(
             key=lambda item: (
                 -item[1],

@@ -1,0 +1,5 @@
+[
+  {"id":"R1","question":"What is the maximum amount I can borrow with an SME Growth Loan?","expected_route":"documents","expected_tool":"search_documents"},
+  {"id":"R2","question":"What is the maximum amount I can borrow for business expansion?","expected_route":"documents","expected_tool":"search_documents"},
+  {"id":"R3","question":"What is the maximum requested amount?","expected_route":"database","expected_tool":"query_database"}
+]

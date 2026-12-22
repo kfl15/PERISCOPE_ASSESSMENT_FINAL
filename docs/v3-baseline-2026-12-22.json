@@ -1,0 +1,518 @@
+{
+  "date": "2026-12-22",
+  "provider": "Ollama",
+  "chat": "qwen3-vl:8b-instruct",
+  "embeddings": "qwen3-embedding:0.6b",
+  "vision": false,
+  "indexed_chunks": 45,
+  "original_routing": {
+    "legacy": {
+      "mode": "legacy",
+      "threshold": 0.8,
+      "cases": 30,
+      "correct": 20,
+      "accuracy": 0.6667,
+      "macro_f1": 0.6754,
+      "wrong_high_confidence": 3,
+      "resolver_calls": 0,
+      "resolver_accepts": 0,
+      "average_latency_ms": 0.08,
+      "p50_ms": 0.11,
+      "p95_ms": 0.15,
+      "categories": {},
+      "answerable": {
+        "correct": 20,
+        "total": 30
+      },
+      "consistent_families": 0,
+      "repeated_families": 0,
+      "document_recall_at_5": null,
+      "incorrect_routes": {
+        "database": ["L02", "H02"],
+        "hybrid": ["L03", "L05", "D03", "D06", "B05"],
+        "loan": ["H01", "H03", "H04"]
+      }
+    },
+    "adaptive": {
+      "mode": "adaptive",
+      "threshold": 0.8,
+      "cases": 30,
+      "correct": 30,
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "wrong_high_confidence": 0,
+      "resolver_calls": 3,
+      "resolver_accepts": 2,
+      "average_latency_ms": 499.48,
+      "p50_ms": 0.27,
+      "p95_ms": 3423.99,
+      "categories": {},
+      "answerable": {
+        "correct": 30,
+        "total": 30
+      },
+      "consistent_families": 0,
+      "repeated_families": 0,
+      "document_recall_at_5": null,
+      "incorrect_routes": {}
+    },
+    "semantic": {
+      "mode": "semantic",
+      "threshold": 0.8,
+      "cases": 30,
+      "correct": 30,
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "wrong_high_confidence": 0,
+      "resolver_calls": 1,
+      "resolver_accepts": 1,
+      "average_latency_ms": 57.0,
+      "embedding_model": "qwen3-embedding:0.6b",
+      "p50_ms": 20.98,
+      "p95_ms": 378.97,
+      "categories": {},
+      "answerable": {
+        "correct": 30,
+        "total": 30
+      },
+      "consistent_families": 0,
+      "repeated_families": 0,
+      "document_recall_at_5": null,
+      "incorrect_routes": {}
+    }
+  },
+  "challenge_no_resolver": {
+    "legacy": {
+      "mode": "legacy",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 54,
+      "accuracy": 0.27,
+      "macro_f1": 0.2652,
+      "wrong_high_confidence": 15,
+      "resolver_calls": 0,
+      "resolver_accepts": 0,
+      "average_latency_ms": 0.08,
+      "p50_ms": 0.1,
+      "p95_ms": 0.11,
+      "categories": {
+        "english": {
+          "correct": 14,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 0,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 12,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 13,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 4,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 3,
+          "total": 20
+        },
+        "typos": {
+          "correct": 3,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 5,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 0,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 54,
+        "total": 185
+      },
+      "consistent_families": 10,
+      "repeated_families": 35,
+      "document_recall_at_5": null,
+      "incorrect_routes": {
+        "database": ["V059", "V081", "V086", "V112", "V115", "V116", "V136", "V137", "V138", "V187"],
+        "documents": ["V142", "V145"],
+        "hybrid": ["V001", "V002", "V003", "V004", "V005", "V006", "V009", "V010", "V011", "V012", "V013", "V026", "V027", "V028", "V029", "V030", "V031", "V032", "V033", "V034", "V035", "V036", "V037", "V038", "V039", "V040", "V041", "V042", "V043", "V044", "V045", "V046", "V047", "V048", "V049", "V050", "V051", "V052", "V053", "V054", "V055", "V056", "V060", "V061", "V062", "V063", "V068", "V070", "V076", "V077", "V078", "V080", "V082", "V083", "V084", "V085", "V087", "V090", "V091", "V092", "V093", "V095", "V096", "V106", "V107", "V108", "V109", "V110", "V111", "V113", "V114", "V117", "V120", "V121", "V123", "V125", "V126", "V127", "V128", "V129", "V130", "V131", "V132", "V133", "V134", "V135", "V139", "V140", "V141", "V143", "V144", "V146", "V147", "V151", "V152", "V153", "V154", "V155", "V157", "V158", "V159", "V160", "V161", "V164", "V165", "V186", "V188", "V189", "V190", "V191", "V192", "V193", "V194", "V195", "V196", "V197", "V198", "V199", "V200"],
+        "loan": ["V166", "V167", "V168", "V169", "V170", "V171", "V172", "V173", "V174", "V175", "V181", "V182", "V183", "V184", "V185"]
+      }
+    },
+    "adaptive": {
+      "mode": "adaptive",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 31,
+      "accuracy": 0.155,
+      "macro_f1": 0.1487,
+      "wrong_high_confidence": 14,
+      "resolver_calls": 0,
+      "resolver_accepts": 0,
+      "average_latency_ms": 0.26,
+      "p50_ms": 0.25,
+      "p95_ms": 0.31,
+      "categories": {
+        "english": {
+          "correct": 5,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 5,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 1,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 0,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 1,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 4,
+          "total": 20
+        },
+        "typos": {
+          "correct": 1,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 14,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 0,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 31,
+        "total": 185
+      },
+      "consistent_families": 14,
+      "repeated_families": 35,
+      "document_recall_at_5": null,
+      "incorrect_routes": {
+        "database": ["V059", "V135", "V136", "V137", "V138", "V166"],
+        "documents": ["V141", "V142", "V145"],
+        "hybrid": ["V001", "V002", "V003", "V004", "V005", "V006", "V009", "V010", "V011", "V012", "V013", "V014", "V015", "V016", "V017", "V019", "V020", "V021", "V022", "V025", "V026", "V027", "V028", "V029", "V030", "V031", "V032", "V033", "V034", "V035", "V036", "V037", "V038", "V039", "V040", "V041", "V042", "V043", "V044", "V045", "V051", "V052", "V053", "V054", "V055", "V056", "V058", "V060", "V061", "V062", "V063", "V064", "V065", "V066", "V067", "V068", "V069", "V070", "V071", "V072", "V073", "V074", "V075", "V076", "V077", "V078", "V079", "V080", "V081", "V082", "V083", "V084", "V085", "V086", "V087", "V088", "V089", "V090", "V091", "V092", "V093", "V094", "V095", "V096", "V097", "V098", "V099", "V100", "V101", "V102", "V103", "V104", "V105", "V106", "V107", "V108", "V109", "V110", "V111", "V112", "V113", "V114", "V115", "V116", "V117", "V118", "V119", "V120", "V121", "V122", "V123", "V125", "V126", "V127", "V128", "V129", "V130", "V131", "V132", "V133", "V134", "V139", "V140", "V143", "V144", "V146", "V151", "V152", "V153", "V154", "V155", "V156", "V157", "V158", "V159", "V160", "V161", "V162", "V164", "V165", "V186", "V187", "V188", "V189", "V190", "V191", "V192", "V193", "V194", "V195", "V196", "V197", "V198", "V199", "V200"],
+        "loan": ["V176", "V177", "V179", "V180", "V182"]
+      }
+    },
+    "semantic": {
+      "mode": "semantic",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 120,
+      "accuracy": 0.6,
+      "macro_f1": 0.5472,
+      "wrong_high_confidence": 0,
+      "resolver_calls": 0,
+      "resolver_accepts": 0,
+      "average_latency_ms": 13.97,
+      "embedding_model": "qwen3-embedding:0.6b",
+      "p50_ms": 11.51,
+      "p95_ms": 14.58,
+      "categories": {
+        "english": {
+          "correct": 21,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 14,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 20,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 23,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 11,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 12,
+          "total": 20
+        },
+        "typos": {
+          "correct": 7,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 4,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 8,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 112,
+        "total": 185
+      },
+      "consistent_families": 7,
+      "repeated_families": 35,
+      "document_recall_at_5": 0.8485,
+      "incorrect_routes": {
+        "clarify": ["V004", "V009", "V010", "V011", "V026", "V027", "V028", "V029", "V030", "V032", "V033", "V034", "V035", "V038", "V045", "V054", "V056", "V067", "V076", "V079", "V080", "V081", "V082", "V083", "V107", "V109", "V113", "V114", "V115", "V120", "V126", "V127", "V128", "V130", "V133", "V134", "V136", "V139", "V140", "V141", "V145", "V146", "V151", "V152", "V153", "V154", "V155", "V161", "V162", "V166", "V174", "V176", "V177", "V180", "V183", "V184"],
+        "database": ["V186", "V187", "V190", "V193", "V196"],
+        "documents": ["V068", "V070", "V178", "V195", "V200"],
+        "hybrid": ["V086", "V108", "V111", "V125", "V129", "V165"],
+        "loan": ["V167", "V169", "V172", "V175", "V179", "V181", "V182", "V185"]
+      }
+    }
+  },
+  "challenge_with_resolver": {
+    "legacy": {
+      "mode": "legacy",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 54,
+      "accuracy": 0.27,
+      "macro_f1": 0.2652,
+      "wrong_high_confidence": 15,
+      "resolver_calls": 0,
+      "resolver_accepts": 0,
+      "average_latency_ms": 0.09,
+      "p50_ms": 0.1,
+      "p95_ms": 0.11,
+      "categories": {
+        "english": {
+          "correct": 14,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 0,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 12,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 13,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 4,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 3,
+          "total": 20
+        },
+        "typos": {
+          "correct": 3,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 5,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 0,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 54,
+        "total": 185
+      },
+      "consistent_families": 10,
+      "repeated_families": 35,
+      "document_recall_at_5": null,
+      "incorrect_routes": {
+        "database": ["V059", "V081", "V086", "V112", "V115", "V116", "V136", "V137", "V138", "V187"],
+        "documents": ["V142", "V145"],
+        "hybrid": ["V001", "V002", "V003", "V004", "V005", "V006", "V009", "V010", "V011", "V012", "V013", "V026", "V027", "V028", "V029", "V030", "V031", "V032", "V033", "V034", "V035", "V036", "V037", "V038", "V039", "V040", "V041", "V042", "V043", "V044", "V045", "V046", "V047", "V048", "V049", "V050", "V051", "V052", "V053", "V054", "V055", "V056", "V060", "V061", "V062", "V063", "V068", "V070", "V076", "V077", "V078", "V080", "V082", "V083", "V084", "V085", "V087", "V090", "V091", "V092", "V093", "V095", "V096", "V106", "V107", "V108", "V109", "V110", "V111", "V113", "V114", "V117", "V120", "V121", "V123", "V125", "V126", "V127", "V128", "V129", "V130", "V131", "V132", "V133", "V134", "V135", "V139", "V140", "V141", "V143", "V144", "V146", "V147", "V151", "V152", "V153", "V154", "V155", "V157", "V158", "V159", "V160", "V161", "V164", "V165", "V186", "V188", "V189", "V190", "V191", "V192", "V193", "V194", "V195", "V196", "V197", "V198", "V199", "V200"],
+        "loan": ["V166", "V167", "V168", "V169", "V170", "V171", "V172", "V173", "V174", "V175", "V181", "V182", "V183", "V184", "V185"]
+      }
+    },
+    "adaptive": {
+      "mode": "adaptive",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 55,
+      "accuracy": 0.275,
+      "macro_f1": 0.272,
+      "wrong_high_confidence": 24,
+      "resolver_calls": 167,
+      "resolver_accepts": 136,
+      "average_latency_ms": 1965.97,
+      "p50_ms": 1833.42,
+      "p95_ms": 4777.44,
+      "categories": {
+        "english": {
+          "correct": 10,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 8,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 7,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 7,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 4,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 6,
+          "total": 20
+        },
+        "typos": {
+          "correct": 3,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 10,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 0,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 55,
+        "total": 185
+      },
+      "consistent_families": 6,
+      "repeated_families": 35,
+      "document_recall_at_5": null,
+      "incorrect_routes": {
+        "database": ["V034", "V059", "V083", "V103", "V115", "V135", "V136", "V137", "V138", "V166", "V178"],
+        "documents": ["V092", "V141", "V142", "V145", "V188"],
+        "hybrid": ["V001", "V002", "V003", "V004", "V005", "V006", "V009", "V010", "V011", "V012", "V014", "V015", "V016", "V017", "V019", "V026", "V027", "V028", "V029", "V030", "V031", "V032", "V033", "V035", "V036", "V037", "V038", "V041", "V042", "V044", "V045", "V051", "V052", "V053", "V054", "V055", "V056", "V060", "V061", "V064", "V065", "V066", "V067", "V068", "V069", "V070", "V071", "V073", "V076", "V077", "V078", "V079", "V080", "V081", "V082", "V084", "V085", "V086", "V087", "V088", "V089", "V091", "V093", "V095", "V096", "V097", "V099", "V102", "V106", "V107", "V108", "V109", "V110", "V111", "V112", "V114", "V116", "V117", "V118", "V120", "V121", "V122", "V123", "V125", "V126", "V127", "V129", "V130", "V131", "V132", "V133", "V134", "V139", "V140", "V144", "V151", "V152", "V153", "V154", "V155", "V156", "V157", "V158", "V159", "V160", "V161", "V164", "V186", "V187", "V189", "V190", "V191", "V192", "V193", "V194", "V195", "V196", "V197", "V198", "V199", "V200"],
+        "loan": ["V175", "V176", "V177", "V179", "V180", "V181", "V182", "V183"]
+      }
+    },
+    "semantic": {
+      "mode": "semantic",
+      "threshold": 0.8,
+      "cases": 200,
+      "correct": 138,
+      "accuracy": 0.69,
+      "macro_f1": 0.6019,
+      "wrong_high_confidence": 0,
+      "resolver_calls": 64,
+      "resolver_accepts": 63,
+      "average_latency_ms": 81.14,
+      "embedding_model": "qwen3-embedding:0.6b",
+      "p50_ms": 12.19,
+      "p95_ms": 214.36,
+      "categories": {
+        "english": {
+          "correct": 24,
+          "total": 25
+        },
+        "bangla": {
+          "correct": 20,
+          "total": 25
+        },
+        "banglish": {
+          "correct": 20,
+          "total": 25
+        },
+        "paraphrase": {
+          "correct": 24,
+          "total": 30
+        },
+        "indirect": {
+          "correct": 12,
+          "total": 25
+        },
+        "misleading": {
+          "correct": 16,
+          "total": 20
+        },
+        "typos": {
+          "correct": 9,
+          "total": 15
+        },
+        "mixed": {
+          "correct": 6,
+          "total": 20
+        },
+        "ambiguous": {
+          "correct": 7,
+          "total": 15
+        }
+      },
+      "answerable": {
+        "correct": 131,
+        "total": 185
+      },
+      "consistent_families": 8,
+      "repeated_families": 35,
+      "document_recall_at_5": 0.8485,
+      "incorrect_routes": {
+        "clarify": ["V004", "V026", "V027", "V028", "V033", "V034", "V054", "V056", "V067", "V076", "V079", "V080", "V082", "V107", "V113", "V115", "V130", "V133", "V136", "V140", "V151", "V152", "V154", "V155", "V162", "V184"],
+        "database": ["V114", "V126", "V127", "V166", "V186", "V187", "V188", "V190", "V193", "V196"],
+        "documents": ["V068", "V070", "V128", "V178", "V183", "V195", "V200"],
+        "hybrid": ["V081", "V086", "V108", "V111", "V120", "V125", "V129", "V145", "V165"],
+        "loan": ["V167", "V169", "V172", "V175", "V177", "V179", "V180", "V181", "V182", "V185"]
+      }
+    }
+  },
+  "original_ask": {
+    "legacy": {
+      "correct": 8,
+      "cases": 11,
+      "failed_ids": ["S5", "S10", "S11"]
+    },
+    "adaptive": {
+      "correct": 10,
+      "cases": 11,
+      "failed_ids": ["S5"]
+    },
+    "semantic": {
+      "correct": 10,
+      "cases": 11,
+      "failed_ids": ["S5"]
+    }
+  },
+  "notes": [
+    "Original scores are 30 first routes and 11 separate FastAPI TestClient answer checks.",
+    "The challenge measures first-route selection only. Questions were authored separately in this session, with repeated families. No external validation.",
+    "Answerable excludes 15 items labeled clarify. Only V3 has this route. A later tool or fallback may change the outcome.",
+    "No resolver disables chat interpretation. V3 continues to use real embeddings.",
+    "The high-score threshold is 0.80. Scores have different scales across versions and are uncalibrated.",
+    "Document recall measures whether a relevant filename was in the first five pre-routing passages. Only V3 retrieves before routing.",
+    "Latency is per question on the local machine. Results include provider warmup. Times vary between runs.",
+    "S5 failed the exact phrase check. The V3 answer said no early settlement fee after 12 months."
+  ],
+  "semantic_ask_recheck": {
+    "passed": 10,
+    "total": 11,
+    "accuracy": 0.9091,
+    "model_call_count": 0.7273,
+    "tool_call_count": 1.0,
+    "fallback_used": 0.0,
+    "semantic_errors": 0
+  }
+}

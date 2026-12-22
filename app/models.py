@@ -50,6 +50,7 @@ class RouteDecision:
     strategy: str = "full_agent"
     primary_tool: str | None = None
     allowed_tools: tuple[str, ...] = ()
+    required_tools: tuple[str, ...] = ()
     document_score: float = 0.0
     database_score: float = 0.0
     loan_score: float = 0.0
@@ -82,3 +83,17 @@ class AskResponse(BaseModel):
     citations: list[str] = Field(default_factory=list)
     status: Literal["answered", "not_found"]
 
+
+@dataclass
+class RoutingEvidence:
+    """Local to a single ask. Avoid serializing embeddings or passages in traces."""
+
+    query: str
+    top_k: int
+    vector: list[float] | None = None
+    hits: list[SearchHit] | None = None
+    similarities: dict[str, float] = field(default_factory=dict)
+    schema_match: str | None = None
+    schema_similarity: float = 0.0
+    passage_similarity: float = 0.0
+    error: str | None = None

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -113,12 +115,37 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("evaluation_report.json"))
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--llm-judge", action="store_true")
+    parser.add_argument(
+        "--local-mode", choices=("legacy", "adaptive", "semantic"),
+        help="Call the application in-process on an existing evaluation index and collect traces.",
+    )
     args = parser.parse_args()
+    if args.local_mode:
+        os.environ["ROUTER_MODE"] = args.local_mode
+        os.environ["AUTO_INGEST"] = "0"
+        os.environ["INCLUDE_DEBUG_TRACE"] = "1"
+        if args.local_mode == "semantic":
+            os.environ["SEMANTIC_STRICT"] = "1"
+        from app.main import service, public_response
+        if not service.index.size:
+            parser.error("Ingest the test documents into a separate CHROMA_PATH before evaluation.")
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     results = []
     for case in cases:
-        result = score_case(case, ask(args.base_url, case["question"], args.timeout))
+        started = time.perf_counter()
+        if args.local_mode:
+            raw = service.answer(case["question"])
+            result = score_case(case, public_response(raw).model_dump())
+            result["execution"] = {
+                key: raw["routing_trace"][key] for key in (
+                    "route", "model_call_count", "tool_call_count", "fallback_used", "executed_tools",
+                    "resolver_used", "semantic_error",
+                )
+            }
+        else:
+            result = score_case(case, ask(args.base_url, case["question"], args.timeout))
+        result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
         results.append(result)
         print(f"{result['id']}: {'PASS' if result['passed'] else 'FAIL'}", flush=True)
     passed = sum(result["passed"] for result in results)
@@ -130,6 +157,18 @@ def main() -> None:
         },
         "results": results,
     }
+    if args.local_mode:
+        report["mode"] = args.local_mode
+        report["runtime"] = {
+            "chat": service.settings.chat_model,
+            "embedding": service.settings.embedding_model,
+            "chunks": service.index.size,
+        }
+        if results:
+            report["averages"] = {
+                key: round(sum(r["execution"][key] for r in results) / len(results), 4)
+                for key in ("model_call_count", "tool_call_count", "fallback_used")
+            }
     if args.llm_judge:
         report["llm_judge"] = llm_judge(cases, results)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

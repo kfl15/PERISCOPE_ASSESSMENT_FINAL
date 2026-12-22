@@ -12,6 +12,46 @@ Router V2 returns an executable plan. Clear loan and document questions take dir
 
 For the complete explanation and interview walkthrough, read [`ARCHITECTURE_AND_RUNBOOK.md`](ARCHITECTURE_AND_RUNBOOK.md).
 
+[Follow one request from FastAPI to the answer](docs/QUESTION_WALKTHROUGH.md) for the class directory, debugger setup and recorded execution paths.
+
+## Try semantic routing locally
+
+V3 is opt-in. Run these commands from the repository root with the local provider configured. A fresh directory keeps this experiment separate from your usual Chroma index. Vision is disabled for the recorded benchmark.
+
+```bash
+export ROUTER_MODE=semantic SEMANTIC_STRICT=1 ENABLE_VISION=0
+export CHROMA_PATH="$(mktemp -d)" AUTO_INGEST=0
+.venv/bin/python -c 'from app.config import Settings; from app.service import AssistantService; print(AssistantService(Settings()).ingest())'
+.venv/bin/python evaluate_router.py --semantic --cases tests/fixtures/semantic_regressions.json --output "$CHROMA_PATH/regressions.json"
+.venv/bin/python evaluate_router.py --semantic --cases tests/fixtures/semantic_challenge.json --output "$CHROMA_PATH/challenge.json"
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Use `--semantic-only` in place of `--semantic` for a faster V3-only check. Add `--no-resolver` to disable chat planning while retaining embeddings. The challenge measures first-route selection on 200 questions. For the 11 original cases use `evaluate.py` against the running API or `evaluate.py --local-mode semantic --output "$CHROMA_PATH/answers.json"` in the configured shell for internal tool counts. See [the V3 progress log](planAndProgress.md) and [comparison](docs/v3-baseline-2026-12-22.json).
+
+```mermaid
+flowchart LR
+    Q[Question] --> E[Query embedding]
+    E --> I[Closest intent examples]
+    E --> P[Passages and BM25]
+    E --> S[Schema descriptions]
+    I --> R[Route selection]
+    P --> R
+    S --> R
+    R -->|clear| T[Allowed tools]
+    R -->|uncertain| L[Validated planner]
+    L --> T
+    L -->|unsupported| N[not_found]
+    T --> V[Evidence and citation checks]
+    V --> A[Public answer]
+```
+
+V3 embeds bilingual examples and schema descriptions once per service and refreshes them when the schema, examples or embedding model change. It matches the two nearest examples per intent and uses passage, schema and lexical evidence. Scores are provisional ranking signals. A planner may select one available tool bundle. It cannot change the question, applicant ID or product. Missing or invalid plans lead to `not_found`. The public API fields are unchanged.
+
+Check `/health` for `router_mode`, `last_semantic_query`, `semantic_error` and `vector_store.dense_available`. Strict mode requires a successful dense lookup when documents are present and an index built with the configured model. Re-ingest into a separate directory when switching models. In normal mode an outage can fall back to V2 signals and BM25. A degraded status marks that condition. The latest query status is diagnostic and may change after another request.
+
+Stop the test server and open a new terminal to restore the original environment. The default remains `ROUTER_MODE=adaptive`.
+
 ## Runtime profiles
 
 - Fully local: `cp .env.ollama.example .env`

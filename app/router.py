@@ -6,7 +6,8 @@ import unicodedata
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from app.models import RouteDecision
+from app.models import RouteDecision, RoutingEvidence
+from app.query_planner import choose_plan
 
 if TYPE_CHECKING:
     from app.source_registry import SourceRegistry
@@ -182,6 +183,43 @@ def extract_application_id(question: str) -> int | None:
     return None
 
 
+def _semantic_application_id(query: str, extracted: int | None) -> int | None:
+    """Handle common label variants while rejecting dates and currency amounts."""
+    normalized = query.translate(_BANGLA_DIGITS)
+    if extracted is None:
+        prefix = re.search(r"\b(?:aplicant|customer)\s+(\d{1,10})\b", normalized, re.I)
+        suffix = re.search(r"(?<!\d)(\d{1,10})\s*নম্বর\s*আবেদনকারী", normalized)
+        match = prefix or suffix
+        if not match:
+            return None
+        extracted = int(match.group(1))
+    amount_or_date = rf"(?<!\d)0*{extracted}(?:[.,/-]\d|\s*(?:%|BDT\b|টাকা))"
+    return None if re.search(amount_or_date, normalized, re.I) else extracted
+
+
+def _require_sources(
+    decision: RouteDecision,
+    tokens: tuple[str, ...],
+    lexical: dict[str, float],
+    has_documents: bool,
+    has_database: bool,
+) -> RouteDecision:
+    """Bind multi-source plans to the minimum tools that can supply their evidence."""
+    required = []
+    if decision.application_id is not None:
+        required.append("check_eligibility")
+    policy = lexical["documents"] or not lexical["database"]
+    if has_documents and (decision.application_id is None or policy):
+        required.append("search_documents")
+    aggregate = any(_contains_tokens(tokens, term) for term in _AGGREGATION_SIGNALS)
+    if has_database and (decision.application_id is None or "search_documents" not in required or aggregate):
+        required.append("query_database")
+    allowed = required + (["inspect_databases"] if "query_database" in required else [])
+    return replace(
+        decision, strategy="multi_source", required_tools=tuple(required), allowed_tools=tuple(allowed)
+    )
+
+
 class QueryRouter:
     """Create an explainable execution plan before the agent runs a tool."""
 
@@ -196,19 +234,109 @@ class QueryRouter:
     ) -> None:
         self.client = client
         self.model = model
-        self.mode = mode if mode in {"legacy", "adaptive"} else "adaptive"
+        self.mode = mode if mode in {"legacy", "adaptive", "semantic"} else "adaptive"
         self.confidence_threshold = max(0.0, min(float(confidence_threshold), 1.0))
         self.resolver_enabled = resolver_enabled # controls whether unclear questions may use the LLM resolver.
 
-    def plan(self, query: str, registry: SourceRegistry, has_documents: bool) -> RouteDecision:
-        """Return either the preserved legacy hint or the adaptive V2 plan."""
+    def plan(self, query: str, registry: SourceRegistry, has_documents: bool,
+             *, evidence: RoutingEvidence | None = None) -> RouteDecision:
+        """Select a tool plan using the configured routing mode."""
+        if self.mode == "semantic":
+            if evidence is None or evidence.query != query:
+                raise ValueError("Semantic mode requires evidence for this question")
+            return self._semantic_plan(query, registry, has_documents, evidence)
         if self.mode == "legacy":
             return self._legacy_plan(query, registry, has_documents)
         return self._adaptive_plan(query, registry, has_documents, allow_resolver=True)
 
+    def _semantic_plan(self, query: str, registry: SourceRegistry,
+                       has_documents: bool, evidence: RoutingEvidence) -> RouteDecision:
+        """Balance intent similarity with supporting passages and schema evidence."""
+        if evidence.error:
+            fallback = self._adaptive_plan(query, registry, has_documents, allow_resolver=False)
+            invalid_id = fallback.application_id != _semantic_application_id(query, fallback.application_id)
+            if fallback.intent == "hybrid" or invalid_id:
+                return self._decision("clarify", "Semantic evidence unavailable.", confidence=0)
+            return replace(fallback, reason=f"Degraded to adaptive routing. {fallback.reason}")
+        lexical, matched, app_id = self._score(query, registry, has_documents)
+        app_id = _semantic_application_id(query, app_id)
+        raw = evidence.similarities
+        scores = {key: raw[key] for key in ("documents", "database", "loan")}
+        options = set()
+        if has_documents:
+            options.add("documents")
+        if registry.databases:
+            options.add("database")
+            if app_id is not None:
+                options.add("loan")
+        if _CONVERSATION.fullmatch(query):
+            return self._decision("conversation", "Greeting", confidence=0.98)
+
+        # Schema descriptions are typically shorter and score higher than passages.
+        # Limit both the corroborating signal and the exact-match contribution.
+        contrast = evidence.passage_similarity - evidence.schema_similarity
+        if has_documents and registry.databases:
+            adjustment = max(-0.04, min(0.04, (contrast + 0.08) * 0.2))
+            scores["documents"] += adjustment
+            scores["database"] -= adjustment
+        for key in scores:
+            scores[key] += min(lexical[key], 4) * 0.01
+            matched[key].append(f"intent_cosine:{raw[key]:.3f}")
+        matched["documents"].append(f"passage:{evidence.passage_similarity:.3f}")
+        matched["database"].append(f"{evidence.schema_match}:{evidence.schema_similarity:.3f}")
+
+        tokens = _tokens(query)
+        mixed = any(_contains_tokens(tokens, word) for word in _MULTI_SOURCE_CONNECTORS)
+        if len(options) >= 2:
+            options.add("hybrid")
+            scores["hybrid"] = raw["hybrid"] + (0.06 if mixed else 0)
+            # An explicit record-to-policy comparison needs both sources even
+            # when the loan classifier strongly recognizes the calculation.
+            if mixed and app_id is not None and (lexical["documents"] or lexical["database"]):
+                scores["hybrid"] = max(scores["hybrid"], max(scores.values()) + 0.05)
+            matched["hybrid"] = [f"intent_cosine:{raw['hybrid']:.3f}", f"score:{scores['hybrid']:.3f}"]
+        if app_id is not None and not mixed and any(
+            _contains_tokens(tokens, x) for x in _HARD_LOAN_SIGNALS
+        ):
+            scores["loan"] += 0.08
+        ranked = sorted(options, key=lambda k: (-scores[k], k))
+        winner = ranked[0] if ranked else "clarify"
+        best = scores.get(winner, 0.0)
+        margin = best - scores[ranked[1]] if len(ranked) > 1 else 0.0
+        if raw["conversation"] > max(0.65, best + 0.15) and not app_id:
+            return self._decision("conversation", "Social intent", confidence=raw["conversation"])
+
+        # A missing source should not turn a clear policy question into a SQL query.
+        missing = any(
+            raw[name] > best + 0.025 for name in ("database", "documents") if name not in options
+        )
+        uncertain = missing or best < 0.42 or margin < 0.025
+        used = accepted = False
+        reason = "Semantic intent supported by source evidence."
+        if uncertain:
+            reason = "Weak or conflicting source evidence."
+            winner = "clarify"
+            if options and not missing and self.resolver_enabled and self.client and self.model:
+                used = True
+                try:
+                    winner = choose_plan(self.client, self.model, query, options)
+                    accepted = True
+                    reason = "Validated planner selection for ambiguous evidence."
+                except Exception:
+                    reason = "Planner unavailable or invalid. No tool selected."
+        decision = self._decision(
+            winner, reason, confidence=best if not uncertain else 0.0,
+            margin=margin, scores=scores, matched=matched, application_id=app_id,
+        )
+        if winner == "hybrid":
+            decision = _require_sources(
+                decision, tokens, lexical, has_documents, bool(registry.databases)
+            )
+        return replace(decision, resolver_used=used, resolver_accepted=accepted)
+
     @staticmethod
     def _strategy(intent: str) -> tuple[str, str | None, tuple[str, ...]]:
-        if intent == "conversation":
+        if intent in {"conversation", "clarify"}:
             return "no_tools", None, ()
         if intent == "loan":
             return "direct", "check_eligibility", ("check_eligibility",)
